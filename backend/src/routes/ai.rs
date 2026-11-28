@@ -67,11 +67,33 @@ pub async fn analyze_meal(
         payload.meal_slot_hint.as_deref(),
     );
 
-    let url = format!(
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={}",
-        api_key
-    );
+    let client = reqwest::Client::new();
+    let raw_text = call_gemini_with_fallback(&client, api_key, &prompt).await?;
 
+    let result = parse_meal_json(&raw_text)
+        .map_err(|e| AppError::Internal(format!("Invalid JSON from Gemini: {e}")))?;
+
+    Ok(Json(result))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ModelsListResponse {
+    models: Option<Vec<ModelEntry>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ModelEntry {
+    name: String,
+    supported_generation_methods: Option<Vec<String>>,
+}
+
+async fn call_gemini_with_fallback(
+    client: &reqwest::Client,
+    api_key: &str,
+    prompt: &str,
+) -> Result<String, AppError> {
     let body = json!({
         "contents": [{
             "parts": [{ "text": prompt }]
@@ -82,39 +104,147 @@ pub async fn analyze_meal(
         }
     });
 
-    let client = reqwest::Client::new();
+    // Try standard aliases first; on 404 discover active Flash model for this key.
+    let mut candidates: Vec<String> = vec![
+        "gemini-flash-latest".to_string(),
+        "gemini-2.5-flash".to_string(),
+    ];
+
+    for model in &candidates {
+        match try_generate(client, api_key, model, &body).await {
+            Ok(text) => return Ok(text),
+            Err(TryError::NotFound) => continue,
+            Err(TryError::Other(err)) => return Err(err),
+        }
+    }
+
+    let discovered = discover_flash_models(client, api_key).await?;
+    candidates.clear();
+    for m in discovered {
+        if !candidates.contains(&m) {
+            candidates.push(m);
+        }
+    }
+
+    for model in &candidates {
+        match try_generate(client, api_key, model, &body).await {
+            Ok(text) => return Ok(text),
+            Err(TryError::NotFound) => continue,
+            Err(TryError::Other(err)) => return Err(err),
+        }
+    }
+
+    Err(AppError::Internal(
+        "No supported Gemini Flash model found for this API key".to_string(),
+    ))
+}
+
+enum TryError {
+    NotFound,
+    Other(AppError),
+}
+
+async fn try_generate(
+    client: &reqwest::Client,
+    api_key: &str,
+    model: &str,
+    body: &serde_json::Value,
+) -> Result<String, TryError> {
+    let clean_model = model.strip_prefix("models/").unwrap_or(model);
+    let url = format!(
+        "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent?key={}",
+        clean_model, api_key
+    );
+
     let res = client
         .post(&url)
-        .json(&body)
+        .json(body)
         .send()
         .await
-        .map_err(|e| AppError::Internal(format!("Gemini request failed: {e}")))?;
+        .map_err(|e| TryError::Other(AppError::Internal(format!("Gemini request failed: {e}"))))?;
+
+    if res.status() == reqwest::StatusCode::NOT_FOUND {
+        tracing::warn!("Gemini model '{}' returned 404, trying fallback", clean_model);
+        return Err(TryError::NotFound);
+    }
 
     if !res.status().is_success() {
         let status = res.status();
         let err_txt = res.text().await.unwrap_or_default();
         tracing::error!("Gemini API error {}: {}", status, err_txt);
-        return Err(AppError::Internal(format!("Gemini API error ({status})")));
+        return Err(TryError::Other(AppError::Internal(format!(
+            "Gemini API error ({status})"
+        ))));
     }
 
-    let parsed: GeminiResponse = res
-        .json()
-        .await
-        .map_err(|e| AppError::Internal(format!("Failed to parse Gemini envelope: {e}")))?;
+    let parsed: GeminiResponse = res.json().await.map_err(|e| {
+        TryError::Other(AppError::Internal(format!(
+            "Failed to parse Gemini envelope: {e}"
+        )))
+    })?;
 
-    let raw_text = parsed
+    parsed
         .candidates
         .and_then(|c| c.into_iter().next())
         .and_then(|c| c.content)
         .and_then(|c| c.parts)
         .and_then(|p| p.into_iter().next())
         .and_then(|p| p.text)
-        .ok_or_else(|| AppError::Internal("Empty response from Gemini".to_string()))?;
+        .ok_or_else(|| TryError::Other(AppError::Internal("Empty response from Gemini".to_string())))
+}
 
-    let result = parse_meal_json(&raw_text)
-        .map_err(|e| AppError::Internal(format!("Invalid JSON from Gemini: {e}")))?;
+async fn discover_flash_models(
+    client: &reqwest::Client,
+    api_key: &str,
+) -> Result<Vec<String>, AppError> {
+    let url = format!(
+        "https://generativelanguage.googleapis.com/v1beta/models?key={}",
+        api_key
+    );
+    let res = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| AppError::Internal(format!("Failed to list Gemini models: {e}")))?;
 
-    Ok(Json(result))
+    if !res.status().is_success() {
+        let status = res.status();
+        let err_txt = res.text().await.unwrap_or_default();
+        tracing::error!("Gemini ListModels error {}: {}", status, err_txt);
+        return Err(AppError::Internal(format!(
+            "Gemini ListModels failed ({status})"
+        )));
+    }
+
+    let list: ModelsListResponse = res
+        .json()
+        .await
+        .map_err(|e| AppError::Internal(format!("Failed to parse models list: {e}")))?;
+
+    let mut flash_models: Vec<String> = list
+        .models
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|m| {
+            let supports_gen = m
+                .supported_generation_methods
+                .as_ref()
+                .map(|methods| methods.iter().any(|x| x == "generateContent"))
+                .unwrap_or(false);
+            let n = m.name.to_lowercase();
+            supports_gen
+                && n.contains("flash")
+                && !n.contains("image")
+                && !n.contains("tts")
+                && !n.contains("audio")
+                && !n.contains("thinking")
+        })
+        .map(|m| m.name)
+        .collect();
+
+    // Prefer newest version names first (lexicographically descending e.g. gemini-3.x before 2.5)
+    flash_models.sort_by(|a, b| b.cmp(a));
+    Ok(flash_models)
 }
 
 pub fn build_meal_prompt(

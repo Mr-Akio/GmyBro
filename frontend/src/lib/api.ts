@@ -185,8 +185,8 @@ export async function analyzeMealWithAi(params: {
 ตอบเป็น JSON รูปแบบนี้เป๊ะๆ:
 {"items":[{"name":"ชื่ออาหาร","kcal":500,"protein_g":20,"carbs_g":65,"fat_g":15}],"total_kcal":500,"total_protein_g":20,"total_carbs_g":65,"total_fat_g":15,"matched_checklist_ids":["meal_lunch"],"gainer_scoops_delta":0,"bulk_tip":"คำแนะนำสั้นๆ"}`;
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(localKey)}`,
+  let res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=${encodeURIComponent(localKey)}`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -199,6 +199,23 @@ export async function analyzeMealWithAi(params: {
       })
     }
   );
+
+  if (res.status === 404) {
+    res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(localKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: 0.2,
+            responseMimeType: 'application/json'
+          }
+        })
+      }
+    );
+  }
 
   if (!res.ok) {
     throw new Error(`Gemini API ตอบกลับผิดพลาด (${res.status}) — ตรวจสอบ API Key อีกครั้ง`);
