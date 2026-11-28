@@ -111,9 +111,9 @@ async fn call_gemini_with_fallback(
     ];
 
     for model in &candidates {
-        match try_generate(client, api_key, model, &body).await {
+        match try_generate_with_retry(client, api_key, model, &body).await {
             Ok(text) => return Ok(text),
-            Err(TryError::NotFound) => continue,
+            Err(TryError::RetryNextModel) => continue,
             Err(TryError::Other(err)) => return Err(err),
         }
     }
@@ -127,21 +127,36 @@ async fn call_gemini_with_fallback(
     }
 
     for model in &candidates {
-        match try_generate(client, api_key, model, &body).await {
+        match try_generate_with_retry(client, api_key, model, &body).await {
             Ok(text) => return Ok(text),
-            Err(TryError::NotFound) => continue,
+            Err(TryError::RetryNextModel) => continue,
             Err(TryError::Other(err)) => return Err(err),
         }
     }
 
     Err(AppError::Internal(
-        "No supported Gemini Flash model found for this API key".to_string(),
+        "Gemini กำลังโหลดหนักชั่วคราว (503) กรุณาลองกดใหม่อีกครั้ง".to_string(),
     ))
 }
 
 enum TryError {
-    NotFound,
+    RetryNextModel,
     Other(AppError),
+}
+
+async fn try_generate_with_retry(
+    client: &reqwest::Client,
+    api_key: &str,
+    model: &str,
+    body: &serde_json::Value,
+) -> Result<String, TryError> {
+    match try_generate(client, api_key, model, body).await {
+        Err(TryError::RetryNextModel) => {
+            tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+            try_generate(client, api_key, model, body).await
+        }
+        other => other,
+    }
 }
 
 async fn try_generate(
@@ -163,13 +178,20 @@ async fn try_generate(
         .await
         .map_err(|e| TryError::Other(AppError::Internal(format!("Gemini request failed: {e}"))))?;
 
-    if res.status() == reqwest::StatusCode::NOT_FOUND {
-        tracing::warn!("Gemini model '{}' returned 404, trying fallback", clean_model);
-        return Err(TryError::NotFound);
+    let status = res.status();
+    if status == reqwest::StatusCode::NOT_FOUND
+        || status == reqwest::StatusCode::SERVICE_UNAVAILABLE
+        || status == reqwest::StatusCode::TOO_MANY_REQUESTS
+    {
+        tracing::warn!(
+            "Gemini model '{}' returned {}, trying next fallback",
+            clean_model,
+            status
+        );
+        return Err(TryError::RetryNextModel);
     }
 
-    if !res.status().is_success() {
-        let status = res.status();
+    if !status.is_success() {
         let err_txt = res.text().await.unwrap_or_default();
         tracing::error!("Gemini API error {}: {}", status, err_txt);
         return Err(TryError::Other(AppError::Internal(format!(

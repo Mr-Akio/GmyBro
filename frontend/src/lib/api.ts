@@ -200,9 +200,9 @@ export async function analyzeMealWithAi(params: {
     }
   );
 
-  if (res.status === 404) {
+  if (res.status === 404 || res.status === 503 || res.status === 429) {
     res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(localKey)}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=${encodeURIComponent(localKey)}`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
