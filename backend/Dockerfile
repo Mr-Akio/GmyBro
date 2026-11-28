@@ -7,12 +7,12 @@ WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
 RUN mkdir src && echo "fn main() {}" > src/main.rs
 RUN cargo build --release --locked || true
-RUN rm -rf src
+RUN rm -rf src target/release/gmybro-api* target/release/deps/gmybro_api* target/release/.fingerprint/gmybro-api-*
 
 # Build real application
 COPY migrations ./migrations
 COPY src ./src
-RUN cargo build --release --locked
+RUN touch src/main.rs && cargo build --release --locked
 
 FROM debian:bookworm-slim AS runtime
 
