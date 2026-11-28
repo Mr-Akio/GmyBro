@@ -1,0 +1,15 @@
+# Node & Frontend
+node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/dev-dist/
+
+# Rust & Backend
+backend/target/
+backend/.env
+.env
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.log

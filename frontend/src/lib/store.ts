@@ -1,0 +1,293 @@
+import { writable, get } from 'svelte/store';
+import { syncWithServer } from './api';
+import { createDemoData, createInitialState } from './seed';
+import type {
+  AppSettings,
+  Exercise,
+  FatigueRating,
+  GmyBroState,
+  NutritionChecklistItem,
+  SetLogEntry,
+  SplitKey,
+  WeightLog,
+  WorkoutLog
+} from './types';
+
+const STORAGE_KEY = 'gmybro_state_v1';
+
+function loadState(): GmyBroState {
+  const fallback = createInitialState();
+  if (typeof localStorage === 'undefined') return fallback;
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<GmyBroState>;
+    return {
+      settings: { ...fallback.settings, ...parsed.settings },
+      exercises:
+        Array.isArray(parsed.exercises) && parsed.exercises.length > 0
+          ? parsed.exercises
+          : fallback.exercises,
+      checklist_items:
+        Array.isArray(parsed.checklist_items) && parsed.checklist_items.length > 0
+          ? parsed.checklist_items
+          : fallback.checklist_items,
+      workout_logs: Array.isArray(parsed.workout_logs) ? parsed.workout_logs : [],
+      nutrition_logs: Array.isArray(parsed.nutrition_logs) ? parsed.nutrition_logs : [],
+      weight_logs: Array.isArray(parsed.weight_logs) ? parsed.weight_logs : [],
+      sync: { ...fallback.sync, ...parsed.sync }
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export const appState = writable<GmyBroState>(loadState());
+export const syncStatus = writable<{
+  state: 'idle' | 'syncing' | 'ok' | 'error';
+  message: string;
+}>({ state: 'idle', message: '' });
+
+let syncTimer: ReturnType<typeof setTimeout> | null = null;
+
+function persist(next: GmyBroState, scheduleRemoteSync: boolean = true): void {
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  if (
+    scheduleRemoteSync &&
+    next.sync.apiBaseUrl.trim() !== '' &&
+    next.sync.token.trim() !== '' &&
+    (typeof navigator === 'undefined' || navigator.onLine)
+  ) {
+    if (syncTimer) clearTimeout(syncTimer);
+    syncTimer = setTimeout(() => {
+      void runSync(true);
+    }, 1500);
+  }
+}
+
+function mutate(updater: (draft: GmyBroState) => GmyBroState, syncRemote: boolean = true): void {
+  appState.update((curr) => {
+    const next = updater(curr);
+    if (syncRemote) {
+      next.sync = { ...next.sync, pendingSync: true };
+    }
+    persist(next, syncRemote);
+    return next;
+  });
+}
+
+export async function runSync(silent: boolean = false): Promise<boolean> {
+  const snapshot = get(appState);
+  if (!snapshot.sync.apiBaseUrl.trim() || !snapshot.sync.token.trim()) {
+    if (!silent) {
+      syncStatus.set({ state: 'error', message: 'ยังไม่ได้ตั้งค่า API URL หรือ PIN' });
+    }
+    return false;
+  }
+
+  syncStatus.set({
+    state: 'syncing',
+    message: 'กำลังซิงก์ (ถ้ารอ Render ตื่นอาจใช้เวลา 30-50 วิ)...'
+  });
+
+  try {
+    const remote = await syncWithServer(snapshot);
+    const syncedAt = new Date().toISOString();
+    appState.update((curr) => {
+      const next: GmyBroState = {
+        settings: remote.settings,
+        exercises: remote.exercises,
+        checklist_items: remote.checklist_items,
+        workout_logs: remote.workout_logs,
+        nutrition_logs: remote.nutrition_logs,
+        weight_logs: remote.weight_logs,
+        sync: {
+          ...curr.sync,
+          lastSyncedAt: syncedAt,
+          pendingSync: false
+        }
+      };
+      persist(next, false);
+      return next;
+    });
+    syncStatus.set({ state: 'ok', message: 'ซิงก์ข้อมูลล่าสุดแล้ว' });
+    return true;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Sync failed';
+    syncStatus.set({ state: 'error', message: msg });
+    return false;
+  }
+}
+
+export function saveWorkoutLog(params: {
+  workout_date: string;
+  split_key: Exclude<SplitKey, 'rest'>;
+  exercise: Exercise;
+  sets_data: SetLogEntry[];
+  fatigue: FatigueRating;
+}): void {
+  const now = new Date().toISOString();
+  const id = `${params.workout_date}_${params.exercise.id}`;
+  const tierName =
+    params.exercise.tiers[params.exercise.current_tier_index] ?? params.exercise.name_en;
+
+  const entry: WorkoutLog = {
+    id,
+    workout_date: params.workout_date,
+    split_key: params.split_key,
+    exercise_id: params.exercise.id,
+    tier_index: params.exercise.current_tier_index,
+    tier_name: tierName,
+    sets_data: params.sets_data,
+    fatigue: params.fatigue,
+    completed_at: now,
+    updated_at: now
+  };
+
+  mutate((s) => {
+    const filtered = s.workout_logs.filter((l) => l.id !== id);
+    return { ...s, workout_logs: [entry, ...filtered] };
+  });
+}
+
+export function upgradeExerciseTier(exerciseId: string): void {
+  mutate((s) => ({
+    ...s,
+    exercises: s.exercises.map((ex) => {
+      if (ex.id !== exerciseId) return ex;
+      const nextTier = Math.min(ex.current_tier_index + 1, ex.tiers.length - 1);
+      return { ...ex, current_tier_index: nextTier, updated_at: new Date().toISOString() };
+    })
+  }));
+}
+
+export function bumpExerciseTargetMax(exerciseId: string, delta: number = 2): void {
+  mutate((s) => ({
+    ...s,
+    exercises: s.exercises.map((ex) =>
+      ex.id === exerciseId
+        ? { ...ex, target_max: ex.target_max + delta, updated_at: new Date().toISOString() }
+        : ex
+    )
+  }));
+}
+
+export function saveNutritionDay(params: {
+  log_date: string;
+  checked_item_ids: string[];
+  gainer_scoops: number;
+  protein_snacks: string;
+}): void {
+  const now = new Date().toISOString();
+  mutate((s) => {
+    const others = s.nutrition_logs.filter((n) => n.log_date !== params.log_date);
+    return {
+      ...s,
+      nutrition_logs: [
+        {
+          log_date: params.log_date,
+          checked_item_ids: params.checked_item_ids,
+          gainer_scoops: Math.max(0, params.gainer_scoops),
+          protein_snacks: params.protein_snacks,
+          updated_at: now
+        },
+        ...others
+      ]
+    };
+  });
+}
+
+export function saveWeightLog(params: { log_date: string; weight_kg: number; note: string }): void {
+  const now = new Date().toISOString();
+  const entry: WeightLog = {
+    id: `wt_${params.log_date}`,
+    log_date: params.log_date,
+    weight_kg: Number(params.weight_kg.toFixed(1)),
+    note: params.note.trim(),
+    updated_at: now
+  };
+  mutate((s) => {
+    const others = s.weight_logs.filter((w) => w.log_date !== params.log_date);
+    const combined = [...others, entry].sort((a, b) => a.log_date.localeCompare(b.log_date));
+    return { ...s, weight_logs: combined };
+  });
+}
+
+export function updateSettings(settings: AppSettings): void {
+  mutate((s) => ({ ...s, settings }));
+}
+
+export function updateExercise(updated: Exercise): void {
+  mutate((s) => {
+    const exists = s.exercises.some((e) => e.id === updated.id);
+    const exercises = exists
+      ? s.exercises.map((e) => (e.id === updated.id ? { ...updated, updated_at: new Date().toISOString() } : e))
+      : [...s.exercises, { ...updated, updated_at: new Date().toISOString() }];
+    return { ...s, exercises };
+  });
+}
+
+export function deleteExercise(exerciseId: string): void {
+  mutate((s) => ({
+    ...s,
+    exercises: s.exercises.filter((e) => e.id !== exerciseId)
+  }));
+}
+
+export function updateChecklistItems(items: NutritionChecklistItem[]): void {
+  mutate((s) => ({ ...s, checklist_items: items }));
+}
+
+export function updateSyncConfig(apiBaseUrl: string, token: string): void {
+  appState.update((curr) => {
+    const next: GmyBroState = {
+      ...curr,
+      sync: {
+        ...curr.sync,
+        apiBaseUrl: apiBaseUrl.trim(),
+        token: token.trim()
+      }
+    };
+    persist(next, false);
+    return next;
+  });
+}
+
+export function loadDemoShowcaseData(): void {
+  appState.update((curr) => {
+    const demo = createDemoData({ ...createInitialState(), sync: curr.sync });
+    persist(demo, false);
+    return demo;
+  });
+}
+
+export function resetAllLocalData(): void {
+  appState.update((curr) => {
+    const clean = { ...createInitialState(), sync: curr.sync };
+    persist(clean, false);
+    return clean;
+  });
+}
+
+export function importStateJson(raw: string): void {
+  const parsed = JSON.parse(raw) as GmyBroState;
+  if (!parsed || !Array.isArray(parsed.exercises)) {
+    throw new Error('ไฟล์ Backup ไม่ถูกต้อง');
+  }
+  appState.update((curr) => {
+    const next: GmyBroState = {
+      ...createInitialState(),
+      ...parsed,
+      sync: curr.sync
+    };
+    persist(next, true);
+    return next;
+  });
+}

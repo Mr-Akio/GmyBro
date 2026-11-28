@@ -1,0 +1,35 @@
+services:
+  # 1. Lightweight Offline-First PWA Frontend (Render Free Static Site - 0s cold start)
+  - type: web
+    name: gmybro-web
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm install && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: VITE_API_URL
+        sync: false # Set to your gmybro-api URL, e.g. https://gmybro-api.onrender.com
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+
+  # 2. Rust Axum Backend API (Render Free Web Service via Docker)
+  # Note: Connect to an external free PostgreSQL such as Neon (neon.tech) or Supabase
+  # so your workout data persists across Render free-tier sleep/restarts.
+  - type: web
+    name: gmybro-api
+    runtime: docker
+    plan: free
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        sync: false # Paste your Neon/Supabase Postgres connection string
+      - key: APP_PIN
+        sync: false # Set your personal 4-6 digit PIN
+      - key: JWT_SECRET
+        generateValue: true
+      - key: CORS_ORIGIN
+        sync: false # Set to https://gmybro-web.onrender.com

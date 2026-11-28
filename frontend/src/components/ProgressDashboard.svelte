@@ -1,0 +1,278 @@
+<script lang="ts">
+  import { Calendar, Flame, TrendingUp, Trophy } from 'lucide-svelte';
+  import { buildHeatmap, SPLIT_META } from '../lib/date';
+  import { appState } from '../lib/store';
+  import type { HeatmapDay } from '../lib/types';
+
+  const activeChecklistCount = $derived(
+    $appState.checklist_items.filter((i) => i.active).length || 4
+  );
+
+  const heatmap = $derived(
+    buildHeatmap($appState.workout_logs, $appState.nutrition_logs, activeChecklistCount, 112)
+  );
+
+  // Group 112 days (16 weeks) into 16 columns x 7 rows
+  const weeks = $derived.by(() => {
+    const cols: HeatmapDay[][] = [];
+    for (let i = 0; i < heatmap.days.length; i += 7) {
+      cols.push(heatmap.days.slice(i, i + 7));
+    }
+    return cols;
+  });
+
+  let selectedDay = $state<HeatmapDay | null>(null);
+
+  const levelColor = (level: number) => {
+    switch (level) {
+      case 1:
+        return 'bg-emerald-950 border-emerald-800/70';
+      case 2:
+        return 'bg-emerald-800 border-emerald-700';
+      case 3:
+        return 'bg-emerald-600 border-emerald-500';
+      case 4:
+        return 'bg-emerald-400 border-emerald-300 shadow-[0_0_8px_rgba(52,211,153,0.45)]';
+      default:
+        return 'bg-zinc-900 border-zinc-800';
+    }
+  };
+
+  // Weight Chart Geometry
+  const weights = $derived($appState.weight_logs);
+  const startW = $derived($appState.settings.start_weight);
+  const targetMin = $derived($appState.settings.target_weight_min);
+  const targetMax = $derived($appState.settings.target_weight_max);
+  const currentW = $derived(weights[weights.length - 1]?.weight_kg ?? startW);
+  const gainedW = $derived(Number((currentW - startW).toFixed(1)));
+
+  const chartModel = $derived.by(() => {
+    const width = 320;
+    const height = 150;
+    const padL = 32;
+    const padR = 14;
+    const padT = 16;
+    const padB = 24;
+
+    const allVals = [...weights.map((w) => w.weight_kg), startW, targetMax];
+    const minVal = Math.floor(Math.min(...allVals) - 1);
+    const maxVal = Math.ceil(Math.max(...allVals) + 1);
+    const span = Math.max(2, maxVal - minVal);
+
+    const yFor = (kg: number) =>
+      padT + ((maxVal - kg) / span) * (height - padT - padB);
+
+    const pts = weights.map((w, idx) => {
+      const x =
+        weights.length <= 1
+          ? (padL + width - padR) / 2
+          : padL + (idx / (weights.length - 1)) * (width - padL - padR);
+      return { x, y: yFor(w.weight_kg), ...w };
+    });
+
+    const polyline = pts.map((p) => `${p.x},${p.y}`).join(' ');
+    const targetYMin = yFor(targetMin);
+    const targetYMax = yFor(targetMax);
+
+    return { width, height, padL, padR, minVal, maxVal, yFor, pts, polyline, targetYMin, targetYMax };
+  });
+
+  // Recent sessions grouped by date + split
+  const recentSessions = $derived.by(() => {
+    const grouped = new Map<string, { date: string; split: string; count: number }>();
+    for (const log of $appState.workout_logs) {
+      const key = `${log.workout_date}_${log.split_key}`;
+      const existing = grouped.get(key);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        grouped.set(key, {
+          date: log.workout_date,
+          split: log.split_key,
+          count: 1
+        });
+      }
+    }
+    return Array.from(grouped.values())
+      .sort((a, b) => b.date.localeCompare(a.date))
+      .slice(0, 8);
+  });
+</script>
+
+<div class="space-y-4 pb-28">
+  <!-- Summary KPI Row -->
+  <div class="grid grid-cols-3 gap-2.5">
+    <div class="rounded-2xl border border-zinc-800 bg-zinc-900 p-3">
+      <div class="flex items-center gap-1.5 text-[11px] text-zinc-400">
+        <Flame class="h-3.5 w-3.5 text-emerald-400" />
+        สตรีคต่อเนื่อง
+      </div>
+      <div class="mt-1 text-2xl font-black text-white">{heatmap.streak} <span class="text-xs font-normal text-zinc-400">วัน</span></div>
+    </div>
+
+    <div class="rounded-2xl border border-zinc-800 bg-zinc-900 p-3">
+      <div class="flex items-center gap-1.5 text-[11px] text-zinc-400">
+        <Trophy class="h-3.5 w-3.5 text-amber-400" />
+        เล่นไปแล้ว
+      </div>
+      <div class="mt-1 text-2xl font-black text-white">{heatmap.totalWorkouts} <span class="text-xs font-normal text-zinc-400">ครั้ง</span></div>
+    </div>
+
+    <div class="rounded-2xl border border-zinc-800 bg-zinc-900 p-3">
+      <div class="flex items-center gap-1.5 text-[11px] text-zinc-400">
+        <TrendingUp class="h-3.5 w-3.5 text-cyan-400" />
+        น้ำหนักเพิ่ม
+      </div>
+      <div class="mt-1 text-2xl font-black {gainedW >= 0 ? 'text-cyan-300' : 'text-rose-400'}">
+        {gainedW >= 0 ? '+' : ''}{gainedW} <span class="text-xs font-normal text-zinc-400">กก.</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- GitHub-style Workout + Bulk Heatmap -->
+  <section class="rounded-2xl border border-zinc-800 bg-zinc-900 p-4">
+    <div class="flex items-center justify-between">
+      <div class="flex items-center gap-2">
+        <Calendar class="h-4 w-4 text-emerald-400" />
+        <h2 class="text-base font-bold text-white">ตารางวินัย 16 สัปดาห์</h2>
+      </div>
+      <div class="flex items-center gap-1 text-[10px] text-zinc-400">
+        <span>น้อย</span>
+        {#each [0, 1, 2, 3, 4] as lvl}
+          <span class="h-3 w-3 rounded-[3px] border {levelColor(lvl)}"></span>
+        {/each}
+        <span>ครบ</span>
+      </div>
+    </div>
+
+    <div class="mt-3 overflow-x-auto pb-1">
+      <div class="inline-flex gap-1.5">
+        {#each weeks as col, cIdx (cIdx)}
+          <div class="flex flex-col gap-1.5">
+            {#each col as day (day.date)}
+              <button
+                type="button"
+                onclick={() => (selectedDay = day)}
+                class="h-4 w-4 rounded-[4px] border transition hover:scale-110 {levelColor(day.level)}"
+                title={`${day.date}: เล่น ${day.workout_count} ท่า, กิน ${day.nutrition_checked}/${day.nutrition_total}`}
+                aria-label={`${day.date} level ${day.level}`}
+              ></button>
+            {/each}
+          </div>
+        {/each}
+      </div>
+    </div>
+
+    {#if selectedDay}
+      <div class="mt-3 flex items-center justify-between rounded-xl bg-zinc-950/70 px-3 py-2 text-xs">
+        <span class="font-semibold text-zinc-200">{selectedDay.date}</span>
+        <span class="text-zinc-400">
+          เล่น <strong class="text-emerald-400">{selectedDay.workout_count}</strong> ท่า ·
+          กิน <strong class="text-emerald-400">{selectedDay.nutrition_checked}/{selectedDay.nutrition_total}</strong> ·
+          เกนเนอร์ <strong class="text-cyan-300">{selectedDay.gainer_scoops}</strong> สกู๊ป
+        </span>
+      </div>
+    {:else}
+      <p class="mt-2 text-[11px] text-zinc-500">
+        แตะที่ช่องสีเขียวเพื่อดูรายละเอียดของวันนั้น (เขียวเข้ม = เล่นครบ + กินถึง)
+      </p>
+    {/if}
+  </section>
+
+  <!-- Body Weight Line Chart -->
+  <section class="rounded-2xl border border-zinc-800 bg-zinc-900 p-4">
+    <div class="flex items-center justify-between">
+      <div>
+        <h2 class="text-base font-bold text-white">กราฟน้ำหนักสาย Bulk</h2>
+        <p class="text-xs text-zinc-400">
+          ปัจจุบัน <strong class="text-cyan-300">{currentW.toFixed(1)} กก.</strong> ·
+          เป้า {targetMin}–{targetMax} กก.
+        </p>
+      </div>
+    </div>
+
+    {#if weights.length === 0}
+      <div class="mt-4 rounded-xl border border-dashed border-zinc-800 p-6 text-center text-xs text-zinc-400">
+        ยังไม่มีข้อมูลน้ำหนัก — ไปบันทึกครั้งแรกในแท็บ "สาย Bulk" หรือกดโหลด Demo Data ในตั้งค่าได้เลย
+      </div>
+    {:else}
+      <div class="mt-3">
+        <svg viewBox={`0 0 ${chartModel.width} ${chartModel.height}`} class="w-full overflow-visible">
+          <!-- Target Zone Band -->
+          <rect
+            x={chartModel.padL}
+            y={chartModel.targetYMax}
+            width={chartModel.width - chartModel.padL - chartModel.padR}
+            height={Math.max(4, chartModel.targetYMin - chartModel.targetYMax)}
+            fill="#10b981"
+            fill-opacity="0.12"
+            rx="4"
+          />
+          <line
+            x1={chartModel.padL}
+            y1={chartModel.targetYMin}
+            x2={chartModel.width - chartModel.padR}
+            y2={chartModel.targetYMin}
+            stroke="#10b981"
+            stroke-opacity="0.45"
+            stroke-dasharray="4 3"
+          />
+          <text x={chartModel.padL + 4} y={chartModel.targetYMax + 10} fill="#34d399" font-size="9">
+            เป้า {targetMin}-{targetMax} kg
+          </text>
+
+          <!-- Y Axis Labels -->
+          <text x="2" y={chartModel.yFor(chartModel.maxVal) + 4} fill="#71717a" font-size="9">
+            {chartModel.maxVal}
+          </text>
+          <text x="2" y={chartModel.yFor(chartModel.minVal) + 4} fill="#71717a" font-size="9">
+            {chartModel.minVal}
+          </text>
+
+          <!-- Weight Polyline -->
+          {#if chartModel.pts.length > 1}
+            <polyline
+              fill="none"
+              stroke="#22d3ee"
+              stroke-width="2.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              points={chartModel.polyline}
+            />
+          {/if}
+
+          <!-- Points -->
+          {#each chartModel.pts as pt (pt.id)}
+            <circle cx={pt.x} cy={pt.y} r="4" fill="#09090b" stroke="#22d3ee" stroke-width="2.5" />
+            <text x={pt.x} y={pt.y - 8} text-anchor="middle" fill="#e4e4e7" font-size="9" font-weight="bold">
+              {pt.weight_kg}
+            </text>
+          {/each}
+        </svg>
+      </div>
+    {/if}
+  </section>
+
+  <!-- Recent Workout History -->
+  <section class="rounded-2xl border border-zinc-800 bg-zinc-900 p-4">
+    <h2 class="text-base font-bold text-white">ประวัติการเล่นล่าสุด</h2>
+    {#if recentSessions.length === 0}
+      <p class="mt-2 text-xs text-zinc-400">ยังไม่มีประวัติการเล่น เริ่มติ๊กเซตแรกในแท็บ "เล่นวันนี้" ได้เลย</p>
+    {:else}
+      <div class="mt-3 space-y-2">
+        {#each recentSessions as s (`${s.date}_${s.split}`)}
+          {@const meta = SPLIT_META[s.split as keyof typeof SPLIT_META]}
+          <div class="flex items-center justify-between rounded-xl bg-zinc-950/60 px-3 py-2.5 text-xs">
+            <div>
+              <span class="font-bold text-white">{meta?.title ?? s.split}</span>
+              <span class="ml-2 text-zinc-400">{s.date}</span>
+            </div>
+            <span class="rounded-lg bg-emerald-500/15 px-2 py-0.5 font-semibold text-emerald-300">
+              {s.count} ท่า
+            </span>
+          </div>
+        {/each}
+      </div>
+    {/if}
+  </section>
+</div>

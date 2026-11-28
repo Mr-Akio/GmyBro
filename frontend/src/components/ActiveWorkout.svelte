@@ -1,0 +1,669 @@
+<script lang="ts">
+  import { onDestroy } from 'svelte';
+  import {
+    Check,
+    ChevronDown,
+    ChevronUp,
+    Clock,
+    Flame,
+    Minus,
+    Play,
+    Plus,
+    RotateCcw,
+    Sparkles,
+    Square,
+    Timer,
+    Volume2,
+    VolumeX
+  } from 'lucide-svelte';
+  import { playTick, playTimerDone, vibrate, WakeLockController } from '../lib/audio';
+  import { formatLocalDate, SPLIT_META, splitForDate, thaiWeekday } from '../lib/date';
+  import { evaluateProgression } from '../lib/progression';
+  import {
+    appState,
+    bumpExerciseTargetMax,
+    saveWorkoutLog,
+    upgradeExerciseTier
+  } from '../lib/store';
+  import type { Exercise, FatigueRating, SetLogEntry, SplitKey, WorkoutLog } from '../lib/types';
+
+  const today = formatLocalDate();
+  const scheduledSplit = splitForDate(today);
+  let activeSplit = $state<SplitKey>(scheduledSplit);
+  let showRules = $state(false);
+  let soundEnabled = $state(true);
+
+  // Screen Wake Lock
+  const wakeLock = new WakeLockController();
+  let wakeLockActive = $state(false);
+
+  async function toggleWakeLock() {
+    if (wakeLockActive) {
+      await wakeLock.release();
+      wakeLockActive = false;
+    } else {
+      wakeLockActive = await wakeLock.acquire();
+    }
+  }
+
+  // Rest Timer state
+  let restSecondsLeft = $state(0);
+  let restTargetSeconds = $state(90);
+  let restRunning = $state(false);
+  let restInterval: ReturnType<typeof setInterval> | null = null;
+
+  function startRestTimer(seconds?: number) {
+    const duration = seconds ?? $appState.settings.default_rest_seconds ?? 90;
+    restTargetSeconds = duration;
+    restSecondsLeft = duration;
+    restRunning = true;
+    if (restInterval) clearInterval(restInterval);
+    restInterval = setInterval(() => {
+      if (restSecondsLeft <= 1) {
+        stopRestTimer(true);
+      } else {
+        restSecondsLeft -= 1;
+        if (restSecondsLeft <= 3 && soundEnabled) {
+          playTick(false);
+        }
+      }
+    }, 1000);
+  }
+
+  function adjustRest(delta: number) {
+    restSecondsLeft = Math.max(5, restSecondsLeft + delta);
+  }
+
+  function stopRestTimer(completed: boolean = false) {
+    if (restInterval) {
+      clearInterval(restInterval);
+      restInterval = null;
+    }
+    restRunning = false;
+    restSecondsLeft = 0;
+    if (completed && soundEnabled) {
+      playTimerDone();
+    }
+  }
+
+  // Isometric Hold Timer (Plank / Wall Sit)
+  let holdExerciseId = $state<string | null>(null);
+  let holdSetIndex = $state<number>(0);
+  let holdSecondsLeft = $state<number>(0);
+  let holdInterval: ReturnType<typeof setInterval> | null = null;
+
+  function startHoldTimer(ex: Exercise, setIdx: number, durationSec: number) {
+    stopHoldTimer();
+    holdExerciseId = ex.id;
+    holdSetIndex = setIdx;
+    holdSecondsLeft = durationSec;
+    if (soundEnabled) playTick(true);
+
+    holdInterval = setInterval(() => {
+      if (holdSecondsLeft <= 1) {
+        const targetEx = ex;
+        const targetIdx = setIdx;
+        stopHoldTimer();
+        if (soundEnabled) playTimerDone();
+        markSetDone(targetEx, targetIdx, durationSec);
+      } else {
+        holdSecondsLeft -= 1;
+        if (holdSecondsLeft <= 3 && soundEnabled) playTick(false);
+      }
+    }, 1000);
+  }
+
+  function stopHoldTimer() {
+    if (holdInterval) {
+      clearInterval(holdInterval);
+      holdInterval = null;
+    }
+    holdExerciseId = null;
+    holdSecondsLeft = 0;
+  }
+
+  // 3-Second Tempo Pacer:
+  // 5-beat loop: 0: "ลง 1", 1: "ลง 2", 2: "ลง 3", 3: "ค้าง 1", 4: "ดันขึ้น!"
+  let tempoEnabled = $state(false);
+  let tempoBeat = $state(0);
+  let tempoInterval: ReturnType<typeof setInterval> | null = null;
+
+  const TEMPO_PHASES = [
+    { label: 'ลง 1', color: 'bg-amber-500/20 text-amber-300 border-amber-500/40', accent: false },
+    { label: 'ลง 2', color: 'bg-amber-500/25 text-amber-200 border-amber-400/50', accent: false },
+    { label: 'ลง 3', color: 'bg-orange-500/30 text-orange-200 border-orange-400/60', accent: false },
+    { label: 'ค้าง 1', color: 'bg-cyan-500/25 text-cyan-200 border-cyan-400/60', accent: false },
+    { label: 'ดัน / ดึงขึ้น!', color: 'bg-emerald-500/30 text-emerald-200 border-emerald-400/70', accent: true }
+  ];
+
+  function toggleTempoPacer() {
+    if (tempoEnabled) {
+      if (tempoInterval) clearInterval(tempoInterval);
+      tempoInterval = null;
+      tempoEnabled = false;
+      tempoBeat = 0;
+      return;
+    }
+    tempoEnabled = true;
+    tempoBeat = 0;
+    if (soundEnabled) playTick(false);
+    tempoInterval = setInterval(() => {
+      tempoBeat = (tempoBeat + 1) % TEMPO_PHASES.length;
+      if (soundEnabled) {
+        playTick(TEMPO_PHASES[tempoBeat].accent);
+      }
+    }, 1000);
+  }
+
+  onDestroy(() => {
+    if (restInterval) clearInterval(restInterval);
+    if (holdInterval) clearInterval(holdInterval);
+    if (tempoInterval) clearInterval(tempoInterval);
+    void wakeLock.release();
+  });
+
+  // Local draft sets map keyed by exercise.id
+  let draftSets = $state<Record<string, SetLogEntry[]>>({});
+  let draftFatigue = $state<Record<string, FatigueRating>>({});
+
+  function getPreviousLog(exerciseId: string): WorkoutLog | undefined {
+    return $appState.workout_logs
+      .filter((l) => l.exercise_id === exerciseId && l.workout_date < today)
+      .sort((a, b) => b.workout_date.localeCompare(a.workout_date))[0];
+  }
+
+  function getTodayLog(exerciseId: string): WorkoutLog | undefined {
+    return $appState.workout_logs.find(
+      (l) => l.exercise_id === exerciseId && l.workout_date === today
+    );
+  }
+
+  function getSets(ex: Exercise): SetLogEntry[] {
+    if (draftSets[ex.id]) return draftSets[ex.id];
+    const existing = getTodayLog(ex.id);
+    if (existing) return existing.sets_data;
+
+    const prev = getPreviousLog(ex.id);
+    return Array.from({ length: ex.target_sets }, (_, idx) => {
+      const prevVal = prev?.sets_data[idx]?.value;
+      return {
+        set_number: idx + 1,
+        value: prevVal ?? ex.target_min,
+        completed: false
+      };
+    });
+  }
+
+  function getFatigue(ex: Exercise): FatigueRating {
+    return draftFatigue[ex.id] ?? getTodayLog(ex.id)?.fatigue ?? 'good';
+  }
+
+  function updateSetValue(ex: Exercise, setIdx: number, delta: number) {
+    const sets = structuredClone(getSets(ex));
+    const step = ex.metric_type === 'hold_seconds' ? 5 * delta : delta;
+    sets[setIdx].value = Math.max(1, sets[setIdx].value + step);
+    draftSets = { ...draftSets, [ex.id]: sets };
+    persistExerciseDraft(ex, sets, getFatigue(ex));
+  }
+
+  function markSetDone(ex: Exercise, setIdx: number, forcedValue?: number) {
+    const sets = structuredClone(getSets(ex));
+    if (forcedValue !== undefined) {
+      sets[setIdx].value = forcedValue;
+    }
+    const nextDone = !sets[setIdx].completed;
+    sets[setIdx].completed = nextDone;
+    draftSets = { ...draftSets, [ex.id]: sets };
+
+    if (nextDone) {
+      vibrate(35);
+      startRestTimer($appState.settings.default_rest_seconds || 90);
+    }
+    persistExerciseDraft(ex, sets, getFatigue(ex));
+  }
+
+  function setFatigueRating(ex: Exercise, fatigue: FatigueRating) {
+    draftFatigue = { ...draftFatigue, [ex.id]: fatigue };
+    const sets = structuredClone(getSets(ex));
+    // If user rates fatigue at the end and hasn't ticked sets yet, keep whatever they ticked
+    persistExerciseDraft(ex, sets, fatigue);
+    vibrate(25);
+  }
+
+  function persistExerciseDraft(ex: Exercise, sets: SetLogEntry[], fatigue: FatigueRating) {
+    if (activeSplit === 'rest') return;
+    if (!sets.some((s) => s.completed)) return;
+    saveWorkoutLog({
+      workout_date: today,
+      split_key: activeSplit,
+      exercise: ex,
+      sets_data: sets,
+      fatigue
+    });
+  }
+
+  const splitExercises = $derived(
+    activeSplit === 'rest'
+      ? []
+      : $appState.exercises
+          .filter((e) => e.split_key === activeSplit)
+          .sort((a, b) => a.sort_order - b.sort_order)
+  );
+
+  const completedCount = $derived(
+    splitExercises.filter((ex) => {
+      const sets = getSets(ex);
+      return sets.length > 0 && sets.every((s) => s.completed);
+    }).length
+  );
+
+  function formatMMSS(sec: number): string {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${m}:${String(s).padStart(2, '0')}`;
+  }
+</script>
+
+<div class="space-y-4 pb-28">
+  <!-- Header Card -->
+  <section class="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-4">
+    <div class="flex items-start justify-between gap-2">
+      <div>
+        <div class="flex items-center gap-2 text-xs font-medium text-emerald-400">
+          <span>วัน{thaiWeekday(today)} ({today})</span>
+          {#if activeSplit !== scheduledSplit}
+            <span class="rounded-full bg-amber-500/15 px-2 py-0.5 text-amber-300">
+              สลับตารางชดเชย
+            </span>
+          {/if}
+        </div>
+        <h1 class="mt-1 text-2xl font-bold tracking-tight text-white">
+          {SPLIT_META[activeSplit].title}
+        </h1>
+        <p class="text-sm text-zinc-400">
+          {SPLIT_META[activeSplit].subtitle} · {SPLIT_META[activeSplit].duration}
+        </p>
+      </div>
+
+      <div class="flex items-center gap-1.5">
+        <button
+          type="button"
+          onclick={() => (soundEnabled = !soundEnabled)}
+          class="flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-700 bg-zinc-800 text-zinc-300 active:scale-95"
+          title={soundEnabled ? 'ปิดเสียง' : 'เปิดเสียง'}
+        >
+          {#if soundEnabled}
+            <Volume2 class="h-5 w-5 text-emerald-400" />
+          {:else}
+            <VolumeX class="h-5 w-5 text-zinc-500" />
+          {/if}
+        </button>
+        <button
+          type="button"
+          onclick={toggleWakeLock}
+          class="rounded-xl border px-3 py-2 text-xs font-medium active:scale-95 {wakeLockActive
+            ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+            : 'border-zinc-700 bg-zinc-800 text-zinc-400'}"
+        >
+          {wakeLockActive ? 'จอกันดับ: เปิด' : 'จอกันดับ'}
+        </button>
+      </div>
+    </div>
+
+    <!-- Split Switcher -->
+    <div class="mt-3 flex gap-1.5 overflow-x-auto pb-1">
+      {#each ['upper_a', 'lower_a', 'upper_b', 'lower_b', 'rest'] as key (key)}
+        {@const splitKey = key as SplitKey}
+        <button
+          type="button"
+          onclick={() => (activeSplit = splitKey)}
+          class="shrink-0 rounded-xl px-3 py-1.5 text-xs font-semibold transition active:scale-95 {activeSplit ===
+          splitKey
+            ? 'bg-emerald-500 text-zinc-950'
+            : 'bg-zinc-800 text-zinc-400 hover:text-zinc-200'}"
+        >
+          {SPLIT_META[splitKey].title}
+          {#if splitKey === scheduledSplit}
+            <span class="ml-1 opacity-75">•</span>
+          {/if}
+        </button>
+      {/each}
+    </div>
+
+    {#if activeSplit !== 'rest'}
+      <div class="mt-3 flex items-center justify-between gap-2 border-t border-zinc-800 pt-3">
+        <div class="text-xs text-zinc-400">
+          ความคืบหน้า:
+          <span class="font-bold text-emerald-400">{completedCount}/{splitExercises.length}</span>
+          ท่า
+        </div>
+
+        <div class="flex items-center gap-2">
+          <button
+            type="button"
+            onclick={toggleTempoPacer}
+            class="flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold active:scale-95 {tempoEnabled
+              ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
+              : 'border-zinc-700 bg-zinc-800 text-zinc-300'}"
+          >
+            {#if tempoEnabled}
+              <Square class="h-3.5 w-3.5 fill-current" />
+              หยุดคุมจังหวะ 3 วิ
+            {:else}
+              <Play class="h-3.5 w-3.5 fill-current text-emerald-400" />
+              คุมจังหวะ 3 วิ
+            {/if}
+          </button>
+
+          <button
+            type="button"
+            onclick={() => (showRules = !showRules)}
+            class="flex items-center gap-1 rounded-xl border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-xs text-zinc-300"
+          >
+            กฎ 3 ข้อ
+            {#if showRules}
+              <ChevronUp class="h-3.5 w-3.5" />
+            {:else}
+              <ChevronDown class="h-3.5 w-3.5" />
+            {/if}
+          </button>
+        </div>
+      </div>
+    {/if}
+
+    {#if showRules}
+      <div class="mt-3 space-y-1.5 rounded-xl border border-zinc-800 bg-zinc-950/70 p-3 text-xs text-zinc-300">
+        <p><strong class="text-emerald-400">1. ลงช้า 3 วิ:</strong> นับ 1-2-3 ตอนหย่อนตัว ค้าง 1 วิ แล้วดัน/ดึงขึ้น</p>
+        <p><strong class="text-emerald-400">2. เล่นถึงจุดล้า:</strong> ถ้าครบเป้าแล้วยังชิล ให้ต่อจนเหลือแรงอีก 1-2 ครั้ง</p>
+        <p><strong class="text-emerald-400">3. เกนเนอร์หลังเล่น:</strong> ชง BAAM MASS SOY XXXXL ดื่มทันที + กินครบ 3 มื้อ</p>
+      </div>
+    {/if}
+  </section>
+
+  <!-- Live 3-Second Tempo Pacer Bar -->
+  {#if tempoEnabled}
+    {@const phase = TEMPO_PHASES[tempoBeat]}
+    <div class="sticky top-2 z-30 rounded-2xl border p-3 shadow-lg backdrop-blur {phase.color}">
+      <div class="flex items-center justify-between">
+        <div>
+          <p class="text-[11px] font-medium uppercase tracking-wider opacity-80">
+            3-Second Tempo Pacer
+          </p>
+          <p class="text-xl font-black tracking-tight">{phase.label}</p>
+        </div>
+        <div class="flex items-center gap-1.5">
+          {#each TEMPO_PHASES as _, i}
+            <span
+              class="h-3 w-3 rounded-full transition-all {i === tempoBeat
+                ? 'scale-125 bg-white shadow'
+                : 'bg-white/25'}"
+            ></span>
+          {/each}
+        </div>
+      </div>
+    </div>
+  {/if}
+
+  <!-- Rest Day Screen -->
+  {#if activeSplit === 'rest'}
+    <div class="rounded-2xl border border-zinc-800 bg-zinc-900 p-6 text-center">
+      <div class="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-400">
+        <Flame class="h-7 w-7" />
+      </div>
+      <h2 class="mt-3 text-xl font-bold text-white">วันนี้เป็นวันพักฟื้นกล้ามเนื้อ</h2>
+      <p class="mt-1 text-sm text-zinc-400">
+        กล้ามเนื้อโตตอนพักและตอนกินถึง! อย่าลืมเช็กลิสต์ข้าว 3 มื้อ + เกนเนอร์ในแท็บ "สาย Bulk"
+      </p>
+      <div class="mt-5 flex flex-wrap justify-center gap-2">
+        <button
+          type="button"
+          onclick={() => (activeSplit = 'upper_a')}
+          class="rounded-xl bg-zinc-800 px-4 py-2.5 text-xs font-semibold text-zinc-200 active:scale-95"
+        >
+          เล่น Upper A ชดเชย
+        </button>
+        <button
+          type="button"
+          onclick={() => (activeSplit = 'lower_a')}
+          class="rounded-xl bg-zinc-800 px-4 py-2.5 text-xs font-semibold text-zinc-200 active:scale-95"
+        >
+          เล่น Lower A ชดเชย
+        </button>
+      </div>
+    </div>
+  {:else}
+    <!-- Exercise Cards -->
+    <div class="space-y-4">
+      {#each splitExercises as ex (ex.id)}
+        {@const sets = getSets(ex)}
+        {@const prev = getPreviousLog(ex.id)}
+        {@const fatigue = getFatigue(ex)}
+        {@const suggestion = evaluateProgression(ex, $appState.workout_logs)}
+        {@const unitLabel = ex.metric_type === 'hold_seconds' ? 'วิ' : ex.per_side ? 'ครั้ง/ข้าง' : 'ครั้ง'}
+        {@const allDone = sets.length > 0 && sets.every((s) => s.completed)}
+
+        <article
+          class="rounded-2xl border p-4 transition {allDone
+            ? 'border-emerald-500/40 bg-emerald-950/20'
+            : 'border-zinc-800 bg-zinc-900'}"
+        >
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="rounded-lg bg-zinc-800 px-2 py-0.5 text-[11px] font-medium text-zinc-300">
+                  {ex.muscle_group}
+                </span>
+                <span class="rounded-lg bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
+                  Tier {ex.current_tier_index + 1}/{ex.tiers.length}
+                </span>
+              </div>
+              <h2 class="mt-1.5 text-lg font-bold text-white">
+                {ex.name_en} <span class="text-sm font-normal text-zinc-400">({ex.name_th})</span>
+              </h2>
+              <p class="text-xs font-medium text-emerald-400">
+                ท่าปัจจุบัน: {ex.tiers[ex.current_tier_index] ?? ex.name_en}
+              </p>
+            </div>
+
+            <div class="shrink-0 rounded-xl bg-zinc-800/80 px-2.5 py-1.5 text-right">
+              <div class="text-[11px] text-zinc-400">เป้าหมาย</div>
+              <div class="text-sm font-bold text-white">
+                {ex.target_sets} × {ex.target_min === ex.target_max
+                  ? ex.target_min
+                  : `${ex.target_min}-${ex.target_max}`} {unitLabel}
+              </div>
+            </div>
+          </div>
+
+          {#if ex.notes}
+            <p class="mt-2 text-xs text-zinc-400">{ex.notes}</p>
+          {/if}
+
+          {#if prev}
+            <div class="mt-2.5 flex items-center justify-between rounded-xl bg-zinc-950/60 px-3 py-2 text-xs">
+              <span class="text-zinc-400">
+                รอบที่แล้ว ({prev.workout_date}):
+                <strong class="text-zinc-200">
+                  {prev.sets_data.map((s) => s.value).join(' / ')} {ex.metric_type === 'hold_seconds' ? 'วิ' : 'ครั้ง'}
+                </strong>
+              </span>
+              <span class="rounded-md bg-zinc-800 px-2 py-0.5 text-[11px] text-zinc-300">
+                {prev.fatigue === 'easy' ? 'ชิล' : prev.fatigue === 'good' ? 'กำลังดี' : 'หมดแรง'}
+              </span>
+            </div>
+          {/if}
+
+          {#if suggestion}
+            <div class="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-200">
+              <div class="flex items-start gap-2">
+                <Sparkles class="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                <span>{suggestion.message}</span>
+              </div>
+              {#if suggestion.canUpgradeTier}
+                <button
+                  type="button"
+                  onclick={() => upgradeExerciseTier(ex.id)}
+                  class="shrink-0 rounded-lg bg-amber-400 px-2.5 py-1.5 text-xs font-bold text-zinc-950 active:scale-95"
+                >
+                  อัป Tier
+                </button>
+              {:else if suggestion.canIncreaseReps}
+                <button
+                  type="button"
+                  onclick={() => bumpExerciseTargetMax(ex.id, ex.metric_type === 'hold_seconds' ? 10 : 2)}
+                  class="shrink-0 rounded-lg bg-amber-400 px-2.5 py-1.5 text-xs font-bold text-zinc-950 active:scale-95"
+                >
+                  เพิ่มเป้า
+                </button>
+              {/if}
+            </div>
+          {/if}
+
+          <!-- Set Rows -->
+          <div class="mt-3 space-y-2">
+            {#each sets as setItem, idx (setItem.set_number)}
+              {@const isHoldingThis = holdExerciseId === ex.id && holdSetIndex === idx}
+              <div
+                class="flex items-center justify-between gap-2 rounded-xl border px-3 py-2 {setItem.completed
+                  ? 'border-emerald-500/40 bg-emerald-500/10'
+                  : 'border-zinc-800 bg-zinc-950/60'}"
+              >
+                <span class="w-12 text-xs font-bold text-zinc-400">
+                  เซต {setItem.set_number}
+                </span>
+
+                <div class="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onclick={() => updateSetValue(ex, idx, -1)}
+                    class="flex h-10 w-10 items-center justify-center rounded-xl bg-zinc-800 text-zinc-200 active:scale-90"
+                    aria-label="ลดจำนวน"
+                  >
+                    <Minus class="h-4 w-4" />
+                  </button>
+
+                  <div class="min-w-[68px] text-center">
+                    <span class="text-lg font-extrabold text-white">
+                      {isHoldingThis ? holdSecondsLeft : setItem.value}
+                    </span>
+                    <span class="ml-0.5 text-[11px] text-zinc-400">
+                      {ex.metric_type === 'hold_seconds' ? 'วิ' : 'ครั้ง'}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onclick={() => updateSetValue(ex, idx, 1)}
+                    class="flex h-10 w-10 items-center justify-center rounded-xl bg-zinc-800 text-zinc-200 active:scale-90"
+                    aria-label="เพิ่มจำนวน"
+                  >
+                    <Plus class="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div class="flex items-center gap-1.5">
+                  {#if ex.metric_type === 'hold_seconds'}
+                    <button
+                      type="button"
+                      onclick={() =>
+                        isHoldingThis ? stopHoldTimer() : startHoldTimer(ex, idx, setItem.value)}
+                      class="flex h-10 items-center gap-1 rounded-xl px-3 text-xs font-bold active:scale-95 {isHoldingThis
+                        ? 'bg-amber-500 text-zinc-950'
+                        : 'bg-zinc-800 text-cyan-300'}"
+                    >
+                      <Timer class="h-4 w-4" />
+                      {isHoldingThis ? 'หยุด' : 'จับ'}
+                    </button>
+                  {/if}
+
+                  <button
+                    type="button"
+                    onclick={() => markSetDone(ex, idx)}
+                    class="flex h-11 w-14 items-center justify-center rounded-xl font-bold transition active:scale-90 {setItem.completed
+                      ? 'bg-emerald-500 text-zinc-950 shadow-md shadow-emerald-500/20'
+                      : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'}"
+                    aria-label="ติ๊กจบเซต"
+                  >
+                    <Check class="h-5 w-5 stroke-[2.75]" />
+                  </button>
+                </div>
+              </div>
+            {/each}
+          </div>
+
+          <!-- Post-Exercise Fatigue Rating -->
+          <div class="mt-3 flex items-center justify-between gap-2 border-t border-zinc-800/80 pt-3">
+            <span class="text-xs font-medium text-zinc-400">ความล้าท่านี้:</span>
+            <div class="grid grid-cols-3 gap-1.5">
+              {#each [
+                { key: 'easy', label: 'ชิล', cls: 'bg-sky-500 text-zinc-950' },
+                { key: 'good', label: 'กำลังดี', cls: 'bg-emerald-500 text-zinc-950' },
+                { key: 'exhausted', label: 'หมดแรง', cls: 'bg-rose-500 text-white' }
+              ] as opt (opt.key)}
+                <button
+                  type="button"
+                  onclick={() => setFatigueRating(ex, opt.key as FatigueRating)}
+                  class="rounded-xl px-3 py-1.5 text-xs font-bold transition active:scale-95 {fatigue ===
+                  opt.key
+                    ? opt.cls
+                    : 'bg-zinc-800 text-zinc-400'}"
+                >
+                  {opt.label}
+                </button>
+              {/each}
+            </div>
+          </div>
+        </article>
+      {/each}
+    </div>
+  {/if}
+</div>
+
+<!-- Floating Rest Timer Bar -->
+{#if restRunning}
+  <div class="fixed inset-x-0 bottom-20 z-40 mx-auto max-w-md px-3">
+    <div class="flex items-center justify-between gap-3 rounded-2xl border border-emerald-500/40 bg-zinc-900/95 p-3 shadow-2xl backdrop-blur">
+      <div class="flex items-center gap-2.5">
+        <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-400">
+          <Clock class="h-5 w-5" />
+        </div>
+        <div>
+          <div class="text-[11px] font-medium text-zinc-400">พักระหว่างเซต ({restTargetSeconds} วิ)</div>
+          <div class="text-2xl font-black tabular-nums text-white">{formatMMSS(restSecondsLeft)}</div>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-1.5">
+        <button
+          type="button"
+          onclick={() => adjustRest(-15)}
+          class="rounded-xl bg-zinc-800 px-2.5 py-2 text-xs font-bold text-zinc-300 active:scale-95"
+        >
+          -15s
+        </button>
+        <button
+          type="button"
+          onclick={() => adjustRest(15)}
+          class="rounded-xl bg-zinc-800 px-2.5 py-2 text-xs font-bold text-zinc-300 active:scale-95"
+        >
+          +15s
+        </button>
+        <button
+          type="button"
+          onclick={() => startRestTimer(restTargetSeconds === 90 ? 120 : 90)}
+          class="rounded-xl bg-zinc-800 px-2.5 py-2 text-xs font-bold text-emerald-300 active:scale-95"
+          title="สลับ 1.5 / 2 นาที"
+        >
+          <RotateCcw class="h-4 w-4" />
+        </button>
+        <button
+          type="button"
+          onclick={() => stopRestTimer(false)}
+          class="rounded-xl bg-rose-500/20 px-3 py-2 text-xs font-bold text-rose-300 active:scale-95"
+        >
+          ข้าม
+        </button>
+      </div>
+    </div>
+  </div>
+{/if}

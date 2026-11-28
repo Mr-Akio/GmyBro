@@ -1,0 +1,90 @@
+// Offline Web Audio API synthesis + Vibration + Screen Wake Lock
+
+let audioCtx: AudioContext | null = null;
+
+function getAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const Ctx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!Ctx) return null;
+  if (!audioCtx) {
+    audioCtx = new Ctx();
+  }
+  if (audioCtx.state === 'suspended') {
+    void audioCtx.resume();
+  }
+  return audioCtx;
+}
+
+export function playTone(
+  freq: number = 880,
+  durationMs: number = 90,
+  volume: number = 0.2,
+  type: OscillatorType = 'sine'
+): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  try {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, ctx.currentTime);
+
+    gain.gain.setValueAtTime(volume, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + durationMs / 1000);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + durationMs / 1000);
+  } catch {
+    // Ignore audio errors on restricted devices
+  }
+}
+
+export function playTick(accent: boolean = false): void {
+  playTone(accent ? 1046 : 660, accent ? 110 : 55, accent ? 0.22 : 0.12, 'triangle');
+}
+
+export function playTimerDone(): void {
+  playTone(880, 120, 0.25, 'sine');
+  setTimeout(() => playTone(1174, 180, 0.28, 'sine'), 140);
+  setTimeout(() => playTone(1318, 250, 0.3, 'sine'), 320);
+  vibrate([120, 80, 160]);
+}
+
+export function vibrate(pattern: number | number[] = 40): void {
+  if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+    try {
+      navigator.vibrate(pattern);
+    } catch {
+      // Ignore
+    }
+  }
+}
+
+export class WakeLockController {
+  private sentinel: WakeLockSentinel | null = null;
+
+  async acquire(): Promise<boolean> {
+    if (typeof navigator === 'undefined' || !('wakeLock' in navigator)) return false;
+    try {
+      this.sentinel = await navigator.wakeLock.request('screen');
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async release(): Promise<void> {
+    if (this.sentinel) {
+      try {
+        await this.sentinel.release();
+      } catch {
+        // Ignore
+      }
+      this.sentinel = null;
+    }
+  }
+}
