@@ -35,7 +35,10 @@ interface SyncResponse {
 }
 
 function normalizeUrl(baseUrl: string): string {
-  return baseUrl.trim().replace(/\/+$/, '');
+  const trimmed = baseUrl.trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return `https://${trimmed}`;
 }
 
 export async function pingHealth(apiBaseUrl: string): Promise<boolean> {

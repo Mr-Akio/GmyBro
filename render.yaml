@@ -8,7 +8,10 @@ services:
     staticPublishPath: dist
     envVars:
       - key: VITE_API_URL
-        sync: false # Set to your gmybro-api URL, e.g. https://gmybro-api.onrender.com
+        fromService:
+          type: web
+          name: gmybro-api
+          property: host
     routes:
       - type: rewrite
         source: /*
@@ -34,4 +37,4 @@ services:
       - key: GEMINI_API_KEY
         sync: false # Optional: Gemini API key for AI meal calculator
       - key: CORS_ORIGIN
-        sync: false # Set to https://gmybro-web.onrender.com
+        value: "*" # You can restrict this to your exact https://gmybro-web-*.onrender.com URL after deploy

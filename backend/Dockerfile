@@ -1,18 +1,18 @@
 # Multi-stage Dockerfile for GmyBro Rust API (Render Free Web Service)
-FROM rust:1.86-slim-bookworm AS builder
+FROM rust:slim-bookworm AS builder
 
 WORKDIR /app
 
 # Cache dependencies first
-COPY Cargo.toml ./
+COPY Cargo.toml Cargo.lock ./
 RUN mkdir src && echo "fn main() {}" > src/main.rs
-RUN cargo build --release || true
+RUN cargo build --release --locked || true
 RUN rm -rf src
 
 # Build real application
 COPY migrations ./migrations
 COPY src ./src
-RUN cargo build --release
+RUN cargo build --release --locked
 
 FROM debian:bookworm-slim AS runtime
 
