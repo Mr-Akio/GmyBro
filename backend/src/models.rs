@@ -9,6 +9,12 @@ pub struct AppSettings {
     pub target_weight_min: f64,
     pub target_weight_max: f64,
     pub default_rest_seconds: i32,
+    pub height_cm: f64,
+    pub age: i32,
+    pub sex: String,
+    pub activity_multiplier: f64,
+    pub bulk_surplus_kcal: i32,
+    pub protein_per_kg: f64,
     pub updated_at: DateTime<Utc>,
 }
 
@@ -136,12 +142,27 @@ pub struct NutritionChecklistItem {
     pub updated_at: DateTime<Utc>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiMealItem {
+    pub name: String,
+    pub kcal: i32,
+    pub protein_g: i32,
+    pub carbs_g: i32,
+    pub fat_g: i32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
 pub struct NutritionLogRow {
     pub log_date: NaiveDate,
     pub checked_item_ids: serde_json::Value,
     pub gainer_scoops: i32,
     pub protein_snacks: String,
+    pub estimated_kcal: i32,
+    pub estimated_protein_g: i32,
+    pub estimated_carbs_g: i32,
+    pub estimated_fat_g: i32,
+    pub ai_entries: serde_json::Value,
+    pub ai_tip: String,
     pub updated_at: DateTime<Utc>,
 }
 
@@ -151,6 +172,12 @@ pub struct NutritionLogDto {
     pub checked_item_ids: Vec<String>,
     pub gainer_scoops: i32,
     pub protein_snacks: String,
+    pub estimated_kcal: i32,
+    pub estimated_protein_g: i32,
+    pub estimated_carbs_g: i32,
+    pub estimated_fat_g: i32,
+    pub ai_entries: Vec<AiMealItem>,
+    pub ai_tip: String,
     pub updated_at: DateTime<Utc>,
 }
 
@@ -158,11 +185,19 @@ impl From<NutritionLogRow> for NutritionLogDto {
     fn from(r: NutritionLogRow) -> Self {
         let checked_item_ids =
             serde_json::from_value::<Vec<String>>(r.checked_item_ids).unwrap_or_default();
+        let ai_entries =
+            serde_json::from_value::<Vec<AiMealItem>>(r.ai_entries).unwrap_or_default();
         Self {
             log_date: r.log_date,
             checked_item_ids,
             gainer_scoops: r.gainer_scoops,
             protein_snacks: r.protein_snacks,
+            estimated_kcal: r.estimated_kcal,
+            estimated_protein_g: r.estimated_protein_g,
+            estimated_carbs_g: r.estimated_carbs_g,
+            estimated_fat_g: r.estimated_fat_g,
+            ai_entries,
+            ai_tip: r.ai_tip,
             updated_at: r.updated_at,
         }
     }

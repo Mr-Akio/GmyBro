@@ -7,7 +7,7 @@ use crate::{
     auth::AuthUser,
     error::AppError,
     models::{
-        AppSettings, ExerciseDto, ExerciseRow, NutritionChecklistItem, NutritionLogDto,
+        AiMealItem, AppSettings, ExerciseDto, ExerciseRow, NutritionChecklistItem, NutritionLogDto,
         NutritionLogRow, SetLogEntry, WeightLog, WorkoutLogDto, WorkoutLogRow,
     },
     routes::{
@@ -35,6 +35,18 @@ pub struct SyncNutritionLogInput {
     pub checked_item_ids: Vec<String>,
     pub gainer_scoops: i32,
     pub protein_snacks: String,
+    #[serde(default)]
+    pub estimated_kcal: i32,
+    #[serde(default)]
+    pub estimated_protein_g: i32,
+    #[serde(default)]
+    pub estimated_carbs_g: i32,
+    #[serde(default)]
+    pub estimated_fat_g: i32,
+    #[serde(default)]
+    pub ai_entries: Vec<AiMealItem>,
+    #[serde(default)]
+    pub ai_tip: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -81,6 +93,12 @@ pub async fn sync_all(
                 target_weight_min = $2,
                 target_weight_max = $3,
                 default_rest_seconds = $4,
+                height_cm = $5,
+                age = $6,
+                sex = $7,
+                activity_multiplier = $8,
+                bulk_surplus_kcal = $9,
+                protein_per_kg = $10,
                 updated_at = NOW()
             WHERE id = 1
             "#,
@@ -89,6 +107,12 @@ pub async fn sync_all(
         .bind(s.target_weight_min)
         .bind(s.target_weight_max)
         .bind(s.default_rest_seconds)
+        .bind(s.height_cm)
+        .bind(s.age)
+        .bind(s.sex)
+        .bind(s.activity_multiplier)
+        .bind(s.bulk_surplus_kcal)
+        .bind(s.protein_per_kg)
         .execute(&mut *tx)
         .await?;
     }
@@ -199,12 +223,22 @@ pub async fn sync_all(
         for nl in nlogs {
             sqlx::query(
                 r#"
-                INSERT INTO nutrition_logs (log_date, checked_item_ids, gainer_scoops, protein_snacks, updated_at)
-                VALUES ($1, $2, $3, $4, NOW())
+                INSERT INTO nutrition_logs (
+                    log_date, checked_item_ids, gainer_scoops, protein_snacks,
+                    estimated_kcal, estimated_protein_g, estimated_carbs_g, estimated_fat_g,
+                    ai_entries, ai_tip, updated_at
+                )
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())
                 ON CONFLICT (log_date) DO UPDATE SET
                     checked_item_ids = EXCLUDED.checked_item_ids,
                     gainer_scoops = EXCLUDED.gainer_scoops,
                     protein_snacks = EXCLUDED.protein_snacks,
+                    estimated_kcal = EXCLUDED.estimated_kcal,
+                    estimated_protein_g = EXCLUDED.estimated_protein_g,
+                    estimated_carbs_g = EXCLUDED.estimated_carbs_g,
+                    estimated_fat_g = EXCLUDED.estimated_fat_g,
+                    ai_entries = EXCLUDED.ai_entries,
+                    ai_tip = EXCLUDED.ai_tip,
                     updated_at = NOW()
                 "#,
             )
@@ -212,6 +246,12 @@ pub async fn sync_all(
             .bind(json!(nl.checked_item_ids))
             .bind(nl.gainer_scoops.max(0))
             .bind(nl.protein_snacks)
+            .bind(nl.estimated_kcal.max(0))
+            .bind(nl.estimated_protein_g.max(0))
+            .bind(nl.estimated_carbs_g.max(0))
+            .bind(nl.estimated_fat_g.max(0))
+            .bind(json!(nl.ai_entries))
+            .bind(nl.ai_tip)
             .execute(&mut *tx)
             .await?;
         }

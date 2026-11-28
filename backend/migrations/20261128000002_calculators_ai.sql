@@ -1,0 +1,18 @@
+-- Extend app_settings with body profile for Mifflin-St Jeor Bulk calculation
+-- and extend nutrition_logs with AI meal estimation breakdown.
+
+ALTER TABLE app_settings
+    ADD COLUMN IF NOT EXISTS height_cm DOUBLE PRECISION NOT NULL DEFAULT 170.0,
+    ADD COLUMN IF NOT EXISTS age INTEGER NOT NULL DEFAULT 22,
+    ADD COLUMN IF NOT EXISTS sex TEXT NOT NULL DEFAULT 'male',
+    ADD COLUMN IF NOT EXISTS activity_multiplier DOUBLE PRECISION NOT NULL DEFAULT 1.5,
+    ADD COLUMN IF NOT EXISTS bulk_surplus_kcal INTEGER NOT NULL DEFAULT 350,
+    ADD COLUMN IF NOT EXISTS protein_per_kg DOUBLE PRECISION NOT NULL DEFAULT 1.8;
+
+ALTER TABLE nutrition_logs
+    ADD COLUMN IF NOT EXISTS estimated_kcal INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS estimated_protein_g INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS estimated_carbs_g INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS estimated_fat_g INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS ai_entries JSONB NOT NULL DEFAULT '[]'::jsonb,
+    ADD COLUMN IF NOT EXISTS ai_tip TEXT NOT NULL DEFAULT '';

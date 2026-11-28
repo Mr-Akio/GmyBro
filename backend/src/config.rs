@@ -7,6 +7,7 @@ pub struct AppConfig {
     pub cors_origin: String,
     pub app_pin: String,
     pub jwt_secret: String,
+    pub gemini_api_key: Option<String>,
 }
 
 impl AppConfig {
@@ -23,6 +24,10 @@ impl AppConfig {
         let app_pin = env::var("APP_PIN").unwrap_or_else(|_| "1234".to_string());
         let jwt_secret = env::var("JWT_SECRET")
             .unwrap_or_else(|_| "gmybro-dev-secret-change-in-production".to_string());
+        let gemini_api_key = env::var("GEMINI_API_KEY")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
 
         Ok(Self {
             port,
@@ -30,6 +35,7 @@ impl AppConfig {
             cors_origin,
             app_pin,
             jwt_secret,
+            gemini_api_key,
         })
     }
 }

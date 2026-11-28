@@ -31,5 +31,7 @@ services:
         sync: false # Set your personal 4-6 digit PIN
       - key: JWT_SECRET
         generateValue: true
+      - key: GEMINI_API_KEY
+        sync: false # Optional: Gemini API key for AI meal calculator
       - key: CORS_ORIGIN
         sync: false # Set to https://gmybro-web.onrender.com

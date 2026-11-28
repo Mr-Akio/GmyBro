@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Calendar, Flame, TrendingUp, Trophy } from 'lucide-svelte';
+  import { calculateWeightPace } from '../lib/calculators';
   import { buildHeatmap, SPLIT_META } from '../lib/date';
   import { appState } from '../lib/store';
   import type { HeatmapDay } from '../lib/types';
@@ -45,6 +46,7 @@
   const targetMax = $derived($appState.settings.target_weight_max);
   const currentW = $derived(weights[weights.length - 1]?.weight_kg ?? startW);
   const gainedW = $derived(Number((currentW - startW).toFixed(1)));
+  const weightPace = $derived(calculateWeightPace(weights, $appState.settings));
 
   const chartModel = $derived.by(() => {
     const width = 320;
@@ -189,6 +191,31 @@
           เป้า {targetMin}–{targetMax} กก.
         </p>
       </div>
+      {#if weightPace.weeklyRateKg !== null}
+        <div class="rounded-xl bg-zinc-800 px-2.5 py-1.5 text-right text-xs">
+          <div class="text-[10px] text-zinc-400">อัตราเฉลี่ย</div>
+          <div class="font-bold {weightPace.weeklyRateKg >= 0 ? 'text-emerald-400' : 'text-rose-400'}">
+            {weightPace.weeklyRateKg >= 0 ? '+' : ''}{weightPace.weeklyRateKg} กก./สัปดาห์
+          </div>
+        </div>
+      {/if}
+    </div>
+
+    <!-- Pace & ETA Summary -->
+    <div
+      class="mt-3 rounded-xl border px-3 py-2 text-xs {weightPace.isStagnant
+        ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+        : 'border-zinc-800 bg-zinc-950/70 text-zinc-300'}"
+    >
+      {#if weightPace.weeksToMinTarget !== null}
+        <div class="font-semibold text-cyan-300">
+          คาดว่าจะถึง {targetMin} กก. ในอีก ~{weightPace.weeksToMinTarget} สัปดาห์
+          {#if weightPace.weeksToMaxTarget !== null}
+            (ถึง {targetMax} กก. ~{weightPace.weeksToMaxTarget} สัปดาห์)
+          {/if}
+        </div>
+      {/if}
+      <p class="mt-0.5 text-[11px] opacity-90">{weightPace.advice}</p>
     </div>
 
     {#if weights.length === 0}

@@ -47,6 +47,12 @@ pub async fn get_nutrition_day(
         checked_item_ids: Vec::new(),
         gainer_scoops: 0,
         protein_snacks: String::new(),
+        estimated_kcal: 0,
+        estimated_protein_g: 0,
+        estimated_carbs_g: 0,
+        estimated_fat_g: 0,
+        ai_entries: Vec::new(),
+        ai_tip: String::new(),
         updated_at: Utc::now(),
     });
 
@@ -59,6 +65,18 @@ pub struct UpsertNutritionRequest {
     pub checked_item_ids: Vec<String>,
     pub gainer_scoops: i32,
     pub protein_snacks: String,
+    #[serde(default)]
+    pub estimated_kcal: i32,
+    #[serde(default)]
+    pub estimated_protein_g: i32,
+    #[serde(default)]
+    pub estimated_carbs_g: i32,
+    #[serde(default)]
+    pub estimated_fat_g: i32,
+    #[serde(default)]
+    pub ai_entries: Vec<crate::models::AiMealItem>,
+    #[serde(default)]
+    pub ai_tip: String,
 }
 
 pub async fn upsert_nutrition_checklist(
@@ -68,12 +86,22 @@ pub async fn upsert_nutrition_checklist(
 ) -> Result<Json<NutritionLogDto>, AppError> {
     let row = sqlx::query_as::<_, NutritionLogRow>(
         r#"
-        INSERT INTO nutrition_logs (log_date, checked_item_ids, gainer_scoops, protein_snacks, updated_at)
-        VALUES ($1, $2, $3, $4, NOW())
+        INSERT INTO nutrition_logs (
+            log_date, checked_item_ids, gainer_scoops, protein_snacks,
+            estimated_kcal, estimated_protein_g, estimated_carbs_g, estimated_fat_g,
+            ai_entries, ai_tip, updated_at
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())
         ON CONFLICT (log_date) DO UPDATE SET
             checked_item_ids = EXCLUDED.checked_item_ids,
             gainer_scoops = EXCLUDED.gainer_scoops,
             protein_snacks = EXCLUDED.protein_snacks,
+            estimated_kcal = EXCLUDED.estimated_kcal,
+            estimated_protein_g = EXCLUDED.estimated_protein_g,
+            estimated_carbs_g = EXCLUDED.estimated_carbs_g,
+            estimated_fat_g = EXCLUDED.estimated_fat_g,
+            ai_entries = EXCLUDED.ai_entries,
+            ai_tip = EXCLUDED.ai_tip,
             updated_at = NOW()
         RETURNING *
         "#,
@@ -82,6 +110,12 @@ pub async fn upsert_nutrition_checklist(
     .bind(json!(payload.checked_item_ids))
     .bind(payload.gainer_scoops.max(0))
     .bind(payload.protein_snacks)
+    .bind(payload.estimated_kcal.max(0))
+    .bind(payload.estimated_protein_g.max(0))
+    .bind(payload.estimated_carbs_g.max(0))
+    .bind(payload.estimated_fat_g.max(0))
+    .bind(json!(payload.ai_entries))
+    .bind(payload.ai_tip)
     .fetch_one(&state.pool)
     .await?;
 

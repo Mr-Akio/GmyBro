@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import {
+    Backpack,
     Check,
     ChevronDown,
     ChevronUp,
@@ -17,6 +18,7 @@
     VolumeX
   } from 'lucide-svelte';
   import { playTick, playTimerDone, vibrate, WakeLockController } from '../lib/audio';
+  import { calculateBackpackKg } from '../lib/calculators';
   import { formatLocalDate, SPLIT_META, splitForDate, thaiWeekday } from '../lib/date';
   import { evaluateProgression } from '../lib/progression';
   import {
@@ -165,6 +167,13 @@
   // Local draft sets map keyed by exercise.id
   let draftSets = $state<Record<string, SetLogEntry[]>>({});
   let draftFatigue = $state<Record<string, FatigueRating>>({});
+
+  // Backpack Load Calculator state (for backpack / weighted calisthenics tiers)
+  let showBackpackCalc = $state(false);
+  let bottles600ml = $state(2);
+  let bottles1500ml = $state(2);
+  let emptyBagKg = $state(0.5);
+  const backpackKg = $derived(calculateBackpackKg(bottles600ml, bottles1500ml, emptyBagKg));
 
   function getPreviousLog(exerciseId: string): WorkoutLog | undefined {
     return $appState.workout_logs
@@ -357,6 +366,17 @@
 
           <button
             type="button"
+            onclick={() => (showBackpackCalc = !showBackpackCalc)}
+            class="flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold active:scale-95 {showBackpackCalc
+              ? 'border-cyan-400/60 bg-cyan-500/20 text-cyan-200'
+              : 'border-zinc-700 bg-zinc-800 text-zinc-300'}"
+          >
+            <Backpack class="h-3.5 w-3.5 text-cyan-400" />
+            เป้ {backpackKg} kg
+          </button>
+
+          <button
+            type="button"
             onclick={() => (showRules = !showRules)}
             class="flex items-center gap-1 rounded-xl border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-xs text-zinc-300"
           >
@@ -367,6 +387,58 @@
               <ChevronDown class="h-3.5 w-3.5" />
             {/if}
           </button>
+        </div>
+      </div>
+    {/if}
+
+    {#if showBackpackCalc}
+      <div class="mt-3 rounded-xl border border-cyan-500/30 bg-zinc-950/80 p-3 text-xs">
+        <div class="flex items-center justify-between">
+          <span class="font-bold text-cyan-300">คำนวณน้ำหนักกระเป๋าเป้ (ขวดน้ำถ่วง)</span>
+          <span class="text-sm font-black text-white">รวม {backpackKg} กก.</span>
+        </div>
+        <div class="mt-2.5 grid grid-cols-3 gap-2 text-center">
+          <div class="rounded-lg bg-zinc-900 p-2">
+            <div class="text-[10px] text-zinc-400">ขวด 600ml (0.6 กก.)</div>
+            <div class="mt-1 flex items-center justify-center gap-2">
+              <button
+                type="button"
+                onclick={() => (bottles600ml = Math.max(0, bottles600ml - 1))}
+                class="h-7 w-7 rounded-lg bg-zinc-800 font-bold"
+              >-</button>
+              <span class="font-bold text-white">{bottles600ml}</span>
+              <button
+                type="button"
+                onclick={() => (bottles600ml += 1)}
+                class="h-7 w-7 rounded-lg bg-zinc-800 font-bold"
+              >+</button>
+            </div>
+          </div>
+          <div class="rounded-lg bg-zinc-900 p-2">
+            <div class="text-[10px] text-zinc-400">ขวด 1.5L (1.5 กก.)</div>
+            <div class="mt-1 flex items-center justify-center gap-2">
+              <button
+                type="button"
+                onclick={() => (bottles1500ml = Math.max(0, bottles1500ml - 1))}
+                class="h-7 w-7 rounded-lg bg-zinc-800 font-bold"
+              >-</button>
+              <span class="font-bold text-white">{bottles1500ml}</span>
+              <button
+                type="button"
+                onclick={() => (bottles1500ml += 1)}
+                class="h-7 w-7 rounded-lg bg-zinc-800 font-bold"
+              >+</button>
+            </div>
+          </div>
+          <div class="rounded-lg bg-zinc-900 p-2">
+            <div class="text-[10px] text-zinc-400">เป้เปล่า (กก.)</div>
+            <input
+              type="number"
+              step="0.1"
+              bind:value={emptyBagKg}
+              class="mt-1 w-14 rounded-lg border border-zinc-700 bg-zinc-950 py-1 text-center font-bold text-white"
+            />
+          </div>
         </div>
       </div>
     {/if}

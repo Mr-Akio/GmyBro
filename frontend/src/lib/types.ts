@@ -8,6 +8,12 @@ export interface AppSettings {
   target_weight_min: number;
   target_weight_max: number;
   default_rest_seconds: number;
+  height_cm: number;
+  age: number;
+  sex: 'male' | 'female';
+  activity_multiplier: number;
+  bulk_surplus_kcal: number;
+  protein_per_kg: number;
 }
 
 export interface Exercise {
@@ -55,11 +61,25 @@ export interface NutritionChecklistItem {
   active: boolean;
 }
 
+export interface AiMealItem {
+  name: string;
+  kcal: number;
+  protein_g: number;
+  carbs_g: number;
+  fat_g: number;
+}
+
 export interface NutritionLog {
   log_date: string; // YYYY-MM-DD
   checked_item_ids: string[];
   gainer_scoops: number;
   protein_snacks: string;
+  estimated_kcal: number;
+  estimated_protein_g: number;
+  estimated_carbs_g: number;
+  estimated_fat_g: number;
+  ai_entries: AiMealItem[];
+  ai_tip: string;
   updated_at: string;
 }
 
@@ -74,6 +94,7 @@ export interface WeightLog {
 export interface SyncConfig {
   apiBaseUrl: string;
   token: string;
+  localGeminiKey: string;
   lastSyncedAt: string | null;
   pendingSync: boolean;
 }

@@ -5,7 +5,13 @@ export const DEFAULT_SETTINGS: AppSettings = {
   start_weight: 45,
   target_weight_min: 50,
   target_weight_max: 55,
-  default_rest_seconds: 90
+  default_rest_seconds: 90,
+  height_cm: 170,
+  age: 22,
+  sex: 'male',
+  activity_multiplier: 1.5,
+  bulk_surplus_kcal: 350,
+  protein_per_kg: 1.8
 };
 
 export const DEFAULT_EXERCISES: Exercise[] = [
@@ -347,6 +353,7 @@ export function createInitialState(): GmyBroState {
     sync: {
       apiBaseUrl: import.meta.env.VITE_API_URL ?? '',
       token: '',
+      localGeminiKey: '',
       lastSyncedAt: null,
       pendingSync: false
     }
@@ -379,6 +386,12 @@ export function createDemoData(base: GmyBroState): GmyBroState {
       checked_item_ids: checked,
       gainer_scoops: scoops,
       protein_snacks: i % 2 === 0 ? 'ไข่ต้ม 2 ฟอง, กล้วยหอม 1 ลูก' : 'นมถั่วเหลือง 1 กล่อง',
+      estimated_kcal: 3 * 550 + scoops * 550 + (i % 2 === 0 ? 250 : 140),
+      estimated_protein_g: 3 * 20 + scoops * 23 + (i % 2 === 0 ? 14 : 7),
+      estimated_carbs_g: 3 * 65 + scoops * 105,
+      estimated_fat_g: 3 * 16 + scoops * 3,
+      ai_entries: [],
+      ai_tip: '',
       updated_at: `${d}T21:00:00.000Z`
     });
 

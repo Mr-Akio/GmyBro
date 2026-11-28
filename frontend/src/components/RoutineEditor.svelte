@@ -11,6 +11,12 @@
   let targetMin = $state($appState.settings.target_weight_min);
   let targetMax = $state($appState.settings.target_weight_max);
   let restSec = $state($appState.settings.default_rest_seconds);
+  let heightCm = $state($appState.settings.height_cm ?? 170);
+  let age = $state($appState.settings.age ?? 22);
+  let sex = $state<'male' | 'female'>($appState.settings.sex ?? 'male');
+  let activityMultiplier = $state($appState.settings.activity_multiplier ?? 1.5);
+  let bulkSurplusKcal = $state($appState.settings.bulk_surplus_kcal ?? 350);
+  let proteinPerKg = $state($appState.settings.protein_per_kg ?? 1.8);
   let savedToast = $state('');
 
   function saveAppSettings() {
@@ -18,7 +24,13 @@
       start_weight: Number(startWeight),
       target_weight_min: Number(targetMin),
       target_weight_max: Number(targetMax),
-      default_rest_seconds: Math.max(15, Number(restSec))
+      default_rest_seconds: Math.max(15, Number(restSec)),
+      height_cm: Number(heightCm),
+      age: Number(age),
+      sex,
+      activity_multiplier: Number(activityMultiplier),
+      bulk_surplus_kcal: Number(bulkSurplusKcal),
+      protein_per_kg: Number(proteinPerKg)
     });
     savedToast = 'บันทึกการตั้งค่าแล้ว';
     setTimeout(() => (savedToast = ''), 2000);
@@ -131,6 +143,61 @@
           type="number"
           step="0.5"
           bind:value={targetMax}
+          class="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm font-bold text-white"
+        />
+      </label>
+      <label class="space-y-1">
+        <span class="text-zinc-400">ส่วนสูง (ซม.)</span>
+        <input
+          type="number"
+          bind:value={heightCm}
+          class="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm font-bold text-white"
+        />
+      </label>
+      <label class="space-y-1">
+        <span class="text-zinc-400">อายุ (ปี)</span>
+        <input
+          type="number"
+          bind:value={age}
+          class="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm font-bold text-white"
+        />
+      </label>
+      <label class="space-y-1">
+        <span class="text-zinc-400">เพศ (สูตร BMR)</span>
+        <select
+          bind:value={sex}
+          class="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm font-bold text-white"
+        >
+          <option value="male">ชาย</option>
+          <option value="female">หญิง</option>
+        </select>
+      </label>
+      <label class="space-y-1">
+        <span class="text-zinc-400">ระดับกิจกรรม</span>
+        <select
+          bind:value={activityMultiplier}
+          class="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm font-bold text-white"
+        >
+          <option value={1.35}>เบา (1.35x)</option>
+          <option value={1.5}>เล่น 4 วัน/สัปดาห์ (1.5x)</option>
+          <option value={1.65}>ค่อนข้างหนัก (1.65x)</option>
+        </select>
+      </label>
+      <label class="space-y-1">
+        <span class="text-zinc-400">บวก Bulk (kcal/วัน)</span>
+        <input
+          type="number"
+          step="50"
+          bind:value={bulkSurplusKcal}
+          class="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm font-bold text-white"
+        />
+      </label>
+      <label class="space-y-1">
+        <span class="text-zinc-400">โปรตีน (กรัม/กก.)</span>
+        <input
+          type="number"
+          step="0.1"
+          bind:value={proteinPerKg}
           class="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm font-bold text-white"
         />
       </label>

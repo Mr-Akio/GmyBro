@@ -2,6 +2,7 @@ import { writable, get } from 'svelte/store';
 import { syncWithServer } from './api';
 import { createDemoData, createInitialState } from './seed';
 import type {
+  AiMealItem,
   AppSettings,
   Exercise,
   FatigueRating,
@@ -184,9 +185,16 @@ export function saveNutritionDay(params: {
   checked_item_ids: string[];
   gainer_scoops: number;
   protein_snacks: string;
+  estimated_kcal?: number;
+  estimated_protein_g?: number;
+  estimated_carbs_g?: number;
+  estimated_fat_g?: number;
+  ai_entries?: AiMealItem[];
+  ai_tip?: string;
 }): void {
   const now = new Date().toISOString();
   mutate((s) => {
+    const existing = s.nutrition_logs.find((n) => n.log_date === params.log_date);
     const others = s.nutrition_logs.filter((n) => n.log_date !== params.log_date);
     return {
       ...s,
@@ -196,6 +204,12 @@ export function saveNutritionDay(params: {
           checked_item_ids: params.checked_item_ids,
           gainer_scoops: Math.max(0, params.gainer_scoops),
           protein_snacks: params.protein_snacks,
+          estimated_kcal: params.estimated_kcal ?? existing?.estimated_kcal ?? 0,
+          estimated_protein_g: params.estimated_protein_g ?? existing?.estimated_protein_g ?? 0,
+          estimated_carbs_g: params.estimated_carbs_g ?? existing?.estimated_carbs_g ?? 0,
+          estimated_fat_g: params.estimated_fat_g ?? existing?.estimated_fat_g ?? 0,
+          ai_entries: params.ai_entries ?? existing?.ai_entries ?? [],
+          ai_tip: params.ai_tip ?? existing?.ai_tip ?? '',
           updated_at: now
         },
         ...others
@@ -245,14 +259,16 @@ export function updateChecklistItems(items: NutritionChecklistItem[]): void {
   mutate((s) => ({ ...s, checklist_items: items }));
 }
 
-export function updateSyncConfig(apiBaseUrl: string, token: string): void {
+export function updateSyncConfig(apiBaseUrl: string, token: string, localGeminiKey?: string): void {
   appState.update((curr) => {
     const next: GmyBroState = {
       ...curr,
       sync: {
         ...curr.sync,
         apiBaseUrl: apiBaseUrl.trim(),
-        token: token.trim()
+        token: token.trim(),
+        localGeminiKey:
+          localGeminiKey !== undefined ? localGeminiKey.trim() : curr.sync.localGeminiKey
       }
     };
     persist(next, false);

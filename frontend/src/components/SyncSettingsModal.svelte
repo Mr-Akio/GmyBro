@@ -19,6 +19,7 @@
   let { open, onclose }: Props = $props();
 
   let apiUrl = $state($appState.sync.apiBaseUrl);
+  let localGeminiKey = $state($appState.sync.localGeminiKey ?? '');
   let pin = $state('');
   let unlocking = $state(false);
   let feedback = $state('');
@@ -26,9 +27,17 @@
   $effect(() => {
     if (open) {
       apiUrl = $appState.sync.apiBaseUrl;
+      localGeminiKey = $appState.sync.localGeminiKey ?? '';
       feedback = '';
     }
   });
+
+  function saveLocalGeminiKey() {
+    updateSyncConfig(apiUrl, $appState.sync.token, localGeminiKey);
+    feedback = localGeminiKey.trim()
+      ? 'บันทึก Gemini API Key ลงเครื่องเรียบร้อย (ไม่ถูกส่งขึ้น Git)'
+      : 'ล้าง Gemini API Key ในเครื่องแล้ว';
+  }
 
   async function handleUnlockAndSync() {
     if (!apiUrl.trim() || !pin.trim()) {
@@ -152,6 +161,28 @@
             {feedback || $syncStatus.message}
           </p>
         {/if}
+
+        <div class="border-t border-zinc-800 pt-3 space-y-1.5">
+          <label for="local-gemini-key" class="block font-semibold text-zinc-400">
+            Gemini API Key (เก็บเฉพาะใน Browser เครื่องนี้ สำหรับใช้ AI ตอนยังไม่ต่อ Rust API)
+          </label>
+          <div class="flex gap-2">
+            <input
+              id="local-gemini-key"
+              type="password"
+              bind:value={localGeminiKey}
+              placeholder="AIza..."
+              class="flex-1 rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white placeholder:text-zinc-600"
+            />
+            <button
+              type="button"
+              onclick={saveLocalGeminiKey}
+              class="rounded-xl bg-zinc-800 px-3 py-2 font-semibold text-emerald-400"
+            >
+              บันทึก
+            </button>
+          </div>
+        </div>
 
         <div class="border-t border-zinc-800 pt-3 space-y-2">
           <div class="font-semibold text-zinc-400">สำหรับโชว์พอร์ต & สำรองข้อมูลในเครื่อง</div>

@@ -1,6 +1,8 @@
 <script lang="ts">
-  import { Check, Edit3, Minus, Plus, Scale, Trash2, Utensils } from 'lucide-svelte';
+  import { Check, Edit3, Loader2, Minus, Plus, RotateCcw, Scale, Sparkles, Trash2, Utensils } from 'lucide-svelte';
+  import { analyzeMealWithAi } from '../lib/api';
   import { vibrate } from '../lib/audio';
+  import { calculateBulkTargets, estimateDayIntake } from '../lib/calculators';
   import { formatLocalDate } from '../lib/date';
   import {
     appState,
@@ -8,20 +10,108 @@
     saveWeightLog,
     updateChecklistItems
   } from '../lib/store';
-  import type { NutritionChecklistItem } from '../lib/types';
+  import type { NutritionChecklistItem, NutritionLog } from '../lib/types';
 
   const today = formatLocalDate();
   let selectedDate = $state(today);
 
-  const dayLog = $derived(
+  const dayLog = $derived<NutritionLog>(
     $appState.nutrition_logs.find((n) => n.log_date === selectedDate) ?? {
       log_date: selectedDate,
       checked_item_ids: [],
       gainer_scoops: 0,
       protein_snacks: '',
+      estimated_kcal: 0,
+      estimated_protein_g: 0,
+      estimated_carbs_g: 0,
+      estimated_fat_g: 0,
+      ai_entries: [],
+      ai_tip: '',
       updated_at: ''
     }
   );
+
+  // Latest body weight for Mifflin-St Jeor calculation
+  const latestWeight = $derived(
+    $appState.weight_logs[$appState.weight_logs.length - 1]?.weight_kg ??
+      $appState.settings.start_weight
+  );
+  const targets = $derived(calculateBulkTargets($appState.settings, latestWeight));
+  const intake = $derived(estimateDayIntake(dayLog));
+  const kcalPct = $derived(Math.min(100, Math.round((intake.kcal / Math.max(1, targets.targetKcal)) * 100)));
+  const proteinPct = $derived(
+    Math.min(100, Math.round((intake.proteinG / Math.max(1, targets.targetProteinG)) * 100))
+  );
+
+  // Gemini AI Meal Analyzer
+  let mealPrompt = $state('');
+  let analyzingMeal = $state(false);
+  let aiError = $state('');
+
+  async function handleAnalyzeMeal() {
+    const text = mealPrompt.trim();
+    if (!text || analyzingMeal) return;
+    analyzingMeal = true;
+    aiError = '';
+    try {
+      const res = await analyzeMealWithAi({
+        state: $appState,
+        text,
+        currentWeightKg: latestWeight,
+        targetKcal: targets.targetKcal,
+        targetProteinG: targets.targetProteinG
+      });
+
+      const mergedIds = Array.from(
+        new Set([...dayLog.checked_item_ids, ...(res.matched_checklist_ids ?? [])])
+      );
+      const nextScoops = dayLog.gainer_scoops + Math.max(0, res.gainer_scoops_delta || 0);
+      if (nextScoops > 0 && !mergedIds.includes('gainer')) {
+        mergedIds.push('gainer');
+      }
+
+      // If switching from offline rough estimate to AI, start from existing AI totals
+      const baseKcal = (dayLog.ai_entries?.length ?? 0) > 0 ? dayLog.estimated_kcal : 0;
+      const baseProt = (dayLog.ai_entries?.length ?? 0) > 0 ? dayLog.estimated_protein_g : 0;
+      const baseCarbs = (dayLog.ai_entries?.length ?? 0) > 0 ? dayLog.estimated_carbs_g : 0;
+      const baseFat = (dayLog.ai_entries?.length ?? 0) > 0 ? dayLog.estimated_fat_g : 0;
+
+      saveNutritionDay({
+        log_date: selectedDate,
+        checked_item_ids: mergedIds,
+        gainer_scoops: nextScoops,
+        protein_snacks: snacksDraft,
+        estimated_kcal: baseKcal + (res.total_kcal || 0),
+        estimated_protein_g: baseProt + (res.total_protein_g || 0),
+        estimated_carbs_g: baseCarbs + (res.total_carbs_g || 0),
+        estimated_fat_g: baseFat + (res.total_fat_g || 0),
+        ai_entries: [...(dayLog.ai_entries ?? []), ...(res.items ?? [])],
+        ai_tip: res.bulk_tip || ''
+      });
+
+      mealPrompt = '';
+      vibrate(35);
+    } catch (err) {
+      aiError = err instanceof Error ? err.message : 'คำนวณอาหารไม่สำเร็จ';
+    } finally {
+      analyzingMeal = false;
+    }
+  }
+
+  function clearAiMealsForDay() {
+    saveNutritionDay({
+      log_date: selectedDate,
+      checked_item_ids: dayLog.checked_item_ids,
+      gainer_scoops: dayLog.gainer_scoops,
+      protein_snacks: snacksDraft,
+      estimated_kcal: 0,
+      estimated_protein_g: 0,
+      estimated_carbs_g: 0,
+      estimated_fat_g: 0,
+      ai_entries: [],
+      ai_tip: ''
+    });
+  }
 
   let snacksDraft = $state('');
   $effect(() => {
@@ -103,10 +193,6 @@
   }
 
   // Weight Log Form
-  const latestWeight = $derived(
-    $appState.weight_logs[$appState.weight_logs.length - 1]?.weight_kg ??
-      $appState.settings.start_weight
-  );
   let weightInput = $state(45.0);
   let weightNote = $state('');
   let weightSavedMsg = $state('');
@@ -137,6 +223,122 @@
 </script>
 
 <div class="space-y-4 pb-28">
+  <!-- Smart Bulk Macro Progress + Gemini AI Calculator -->
+  <section class="rounded-2xl border border-zinc-800 bg-zinc-900 p-4">
+    <div class="flex items-start justify-between gap-2">
+      <div>
+        <div class="flex items-center gap-1.5 text-xs font-semibold text-emerald-400">
+          <Sparkles class="h-3.5 w-3.5" />
+          Smart Bulk Calculator (เป้า Bulk +{($appState.settings.bulk_surplus_kcal ?? 350)} kcal)
+        </div>
+        <div class="mt-1 flex items-baseline gap-2">
+          <span class="text-2xl font-black text-white">{intake.kcal.toLocaleString()}</span>
+          <span class="text-xs text-zinc-400">/ {targets.targetKcal.toLocaleString()} kcal</span>
+          <span class="rounded-md bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-300">
+            {intake.isAi ? 'คำนวณจาก Gemini AI' : 'ประมาณจากเช็กลิสต์'}
+          </span>
+        </div>
+      </div>
+
+      <div class="text-right text-xs">
+        <div class="text-zinc-400">โปรตีน</div>
+        <div class="font-extrabold text-cyan-300">{intake.proteinG} / {targets.targetProteinG} g</div>
+      </div>
+    </div>
+
+    <!-- Progress Bars -->
+    <div class="mt-3 grid grid-cols-2 gap-2.5">
+      <div>
+        <div class="mb-1 flex justify-between text-[10px] text-zinc-400">
+          <span>พลังงาน ({kcalPct}%)</span>
+          <span>ขาดอีก {Math.max(0, targets.targetKcal - intake.kcal)} kcal</span>
+        </div>
+        <div class="h-2 overflow-hidden rounded-full bg-zinc-800">
+          <div
+            class="h-full rounded-full bg-emerald-500 transition-all"
+            style={`width: ${kcalPct}%`}
+          ></div>
+        </div>
+      </div>
+      <div>
+        <div class="mb-1 flex justify-between text-[10px] text-zinc-400">
+          <span>โปรตีน ({proteinPct}%)</span>
+          <span>C {intake.carbsG}g · F {intake.fatG}g</span>
+        </div>
+        <div class="h-2 overflow-hidden rounded-full bg-zinc-800">
+          <div
+            class="h-full rounded-full bg-cyan-400 transition-all"
+            style={`width: ${proteinPct}%`}
+          ></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Gemini AI Input -->
+    <div class="mt-4 border-t border-zinc-800 pt-3">
+      <label for="ai-meal-input" class="block text-xs font-medium text-zinc-300">
+        พิมพ์สิ่งที่กิน ให้ Gemini AI คำนวณแคลอรี่ + ติ๊กเช็กลิสต์ให้อัตโนมัติ
+      </label>
+      <div class="mt-2 flex gap-2">
+        <input
+          id="ai-meal-input"
+          type="text"
+          bind:value={mealPrompt}
+          onkeydown={(e) => e.key === 'Enter' && handleAnalyzeMeal()}
+          placeholder="เช่น ข้าวมันไก่ 1 จาน + ไข่ต้ม 2 ฟอง + เกนเนอร์ 2 สกู๊ป"
+          class="flex-1 rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-sm text-white placeholder:text-zinc-500"
+        />
+        <button
+          type="button"
+          disabled={analyzingMeal || !mealPrompt.trim()}
+          onclick={handleAnalyzeMeal}
+          class="flex shrink-0 items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2.5 text-xs font-bold text-zinc-950 disabled:opacity-50 active:scale-95"
+        >
+          {#if analyzingMeal}
+            <Loader2 class="h-4 w-4 animate-spin" />
+            กำลังคิด...
+          {:else}
+            <Sparkles class="h-4 w-4" />
+            คำนวณ
+          {/if}
+        </button>
+      </div>
+
+      {#if aiError}
+        <p class="mt-2 rounded-xl bg-rose-500/15 px-3 py-2 text-xs text-rose-300">{aiError}</p>
+      {/if}
+
+      {#if (dayLog.ai_entries?.length ?? 0) > 0}
+        <div class="mt-2.5 space-y-1.5 rounded-xl border border-zinc-800 bg-zinc-950/70 p-2.5 text-xs">
+          <div class="flex items-center justify-between text-[11px] font-semibold text-zinc-400">
+            <span>รายการที่ AI คำนวณวันนี้ ({dayLog.ai_entries.length})</span>
+            <button
+              type="button"
+              onclick={clearAiMealsForDay}
+              class="flex items-center gap-1 text-zinc-500 hover:text-rose-400"
+            >
+              <RotateCcw class="h-3 w-3" />
+              ล้างยอด AI
+            </button>
+          </div>
+          {#each dayLog.ai_entries as item, idx (`${item.name}_${idx}`)}
+            <div class="flex items-center justify-between text-zinc-300">
+              <span>{item.name}</span>
+              <span class="font-mono text-[11px] text-emerald-300">
+                {item.kcal} kcal · P {item.protein_g}g
+              </span>
+            </div>
+          {/each}
+          {#if dayLog.ai_tip}
+            <div class="mt-1 border-t border-zinc-800 pt-1.5 text-[11px] text-amber-300">
+              AI Coach: {dayLog.ai_tip}
+            </div>
+          {/if}
+        </div>
+      {/if}
+    </div>
+  </section>
+
   <!-- Daily Bulk Checklist -->
   <section class="rounded-2xl border border-zinc-800 bg-zinc-900 p-4">
     <div class="flex items-center justify-between gap-2">

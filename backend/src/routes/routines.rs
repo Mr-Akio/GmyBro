@@ -22,6 +22,37 @@ pub struct UpdateSettingsInput {
     pub target_weight_min: f64,
     pub target_weight_max: f64,
     pub default_rest_seconds: i32,
+    #[serde(default = "default_height_cm")]
+    pub height_cm: f64,
+    #[serde(default = "default_age")]
+    pub age: i32,
+    #[serde(default = "default_sex")]
+    pub sex: String,
+    #[serde(default = "default_activity")]
+    pub activity_multiplier: f64,
+    #[serde(default = "default_surplus")]
+    pub bulk_surplus_kcal: i32,
+    #[serde(default = "default_protein_per_kg")]
+    pub protein_per_kg: f64,
+}
+
+fn default_height_cm() -> f64 {
+    170.0
+}
+fn default_age() -> i32 {
+    22
+}
+fn default_sex() -> String {
+    "male".to_string()
+}
+fn default_activity() -> f64 {
+    1.5
+}
+fn default_surplus() -> i32 {
+    350
+}
+fn default_protein_per_kg() -> f64 {
+    1.8
 }
 
 #[derive(Debug, Deserialize)]
@@ -88,6 +119,12 @@ pub async fn update_routines(
                 target_weight_min = $2,
                 target_weight_max = $3,
                 default_rest_seconds = $4,
+                height_cm = $5,
+                age = $6,
+                sex = $7,
+                activity_multiplier = $8,
+                bulk_surplus_kcal = $9,
+                protein_per_kg = $10,
                 updated_at = NOW()
             WHERE id = 1
             "#,
@@ -96,6 +133,12 @@ pub async fn update_routines(
         .bind(s.target_weight_min)
         .bind(s.target_weight_max)
         .bind(s.default_rest_seconds)
+        .bind(s.height_cm)
+        .bind(s.age)
+        .bind(s.sex)
+        .bind(s.activity_multiplier)
+        .bind(s.bulk_surplus_kcal)
+        .bind(s.protein_per_kg)
         .execute(&state.pool)
         .await?;
     }
