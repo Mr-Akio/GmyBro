@@ -104,16 +104,19 @@ async fn call_gemini_with_fallback(
         }
     });
 
-    // Try standard aliases first; on 404 discover active Flash model for this key.
+    // Prefer 500-RPD Flash Lite models first for speed, reliability, and high free quota;
+    // fall back to other active Flash models discovered via /v1beta/models.
     let mut candidates: Vec<String> = vec![
+        "gemini-3.5-flash-lite".to_string(),
+        "gemini-3.1-flash-lite".to_string(),
+        "gemini-flash-lite-latest".to_string(),
         "gemini-flash-latest".to_string(),
-        "gemini-2.5-flash".to_string(),
     ];
 
     for model in &candidates {
         match try_generate_with_retry(client, api_key, model, &body).await {
             Ok(text) => return Ok(text),
-            Err(TryError::RetryNextModel) => continue,
+            Err(TryError::NotFound) | Err(TryError::Overloaded) => continue,
             Err(TryError::Other(err)) => return Err(err),
         }
     }
@@ -129,7 +132,7 @@ async fn call_gemini_with_fallback(
     for model in &candidates {
         match try_generate_with_retry(client, api_key, model, &body).await {
             Ok(text) => return Ok(text),
-            Err(TryError::RetryNextModel) => continue,
+            Err(TryError::NotFound) | Err(TryError::Overloaded) => continue,
             Err(TryError::Other(err)) => return Err(err),
         }
     }
@@ -140,7 +143,8 @@ async fn call_gemini_with_fallback(
 }
 
 enum TryError {
-    RetryNextModel,
+    NotFound,
+    Overloaded,
     Other(AppError),
 }
 
@@ -151,8 +155,8 @@ async fn try_generate_with_retry(
     body: &serde_json::Value,
 ) -> Result<String, TryError> {
     match try_generate(client, api_key, model, body).await {
-        Err(TryError::RetryNextModel) => {
-            tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+        Err(TryError::Overloaded) => {
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
             try_generate(client, api_key, model, body).await
         }
         other => other,
@@ -179,8 +183,11 @@ async fn try_generate(
         .map_err(|e| TryError::Other(AppError::Internal(format!("Gemini request failed: {e}"))))?;
 
     let status = res.status();
-    if status == reqwest::StatusCode::NOT_FOUND
-        || status == reqwest::StatusCode::SERVICE_UNAVAILABLE
+    if status == reqwest::StatusCode::NOT_FOUND {
+        tracing::warn!("Gemini model '{}' returned 404, skipping immediately", clean_model);
+        return Err(TryError::NotFound);
+    }
+    if status == reqwest::StatusCode::SERVICE_UNAVAILABLE
         || status == reqwest::StatusCode::TOO_MANY_REQUESTS
     {
         tracing::warn!(
@@ -188,7 +195,7 @@ async fn try_generate(
             clean_model,
             status
         );
-        return Err(TryError::RetryNextModel);
+        return Err(TryError::Overloaded);
     }
 
     if !status.is_success() {
@@ -264,8 +271,12 @@ async fn discover_flash_models(
         .map(|m| m.name)
         .collect();
 
-    // Prefer newest version names first (lexicographically descending e.g. gemini-3.x before 2.5)
-    flash_models.sort_by(|a, b| b.cmp(a));
+    // Prefer Flash Lite models (500 RPD free quota) sorted newest first, then other Flash models.
+    flash_models.sort_by(|a, b| {
+        let a_lite = a.to_lowercase().contains("lite");
+        let b_lite = b.to_lowercase().contains("lite");
+        b_lite.cmp(&a_lite).then_with(|| b.cmp(a))
+    });
     Ok(flash_models)
 }
 

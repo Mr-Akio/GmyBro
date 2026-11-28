@@ -185,24 +185,17 @@ export async function analyzeMealWithAi(params: {
 ตอบเป็น JSON รูปแบบนี้เป๊ะๆ:
 {"items":[{"name":"ชื่ออาหาร","kcal":500,"protein_g":20,"carbs_g":65,"fat_g":15}],"total_kcal":500,"total_protein_g":20,"total_carbs_g":65,"total_fat_g":15,"matched_checklist_ids":["meal_lunch"],"gainer_scoops_delta":0,"bulk_tip":"คำแนะนำสั้นๆ"}`;
 
-  let res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=${encodeURIComponent(localKey)}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature: 0.2,
-          responseMimeType: 'application/json'
-        }
-      })
-    }
-  );
+  const localCandidates = [
+    'gemini-3.5-flash-lite',
+    'gemini-3.1-flash-lite',
+    'gemini-flash-lite-latest',
+    'gemini-flash-latest'
+  ];
 
-  if (res.status === 404 || res.status === 503 || res.status === 429) {
+  let res: Response | null = null;
+  for (const model of localCandidates) {
     res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=${encodeURIComponent(localKey)}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(localKey)}`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -215,6 +208,13 @@ export async function analyzeMealWithAi(params: {
         })
       }
     );
+    if (res.status !== 404 && res.status !== 503 && res.status !== 429) {
+      break;
+    }
+  }
+
+  if (!res) {
+    throw new Error('ไม่สามารถเชื่อมต่อ Gemini API ได้');
   }
 
   if (!res.ok) {
