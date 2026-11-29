@@ -273,7 +273,7 @@
   }
 </script>
 
-<div class="space-y-4 pb-28">
+<div class="space-y-4 {restRunning ? 'pb-24' : 'pb-6'}">
   <!-- Header Card -->
   <section class="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-4">
     <div class="flex items-start justify-between gap-2">
@@ -693,7 +693,7 @@
 
 <!-- Floating Rest Timer Bar -->
 {#if restRunning}
-  <div class="fixed inset-x-0 bottom-20 z-40 mx-auto max-w-md px-3">
+  <div class="fixed inset-x-0 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-md px-3">
     <div class="flex items-center justify-between gap-3 rounded-2xl border border-emerald-500/40 bg-zinc-900/95 p-3 shadow-2xl backdrop-blur">
       <div class="flex items-center gap-2.5">
         <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-400">
