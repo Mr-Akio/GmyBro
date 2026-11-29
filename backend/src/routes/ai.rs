@@ -6,7 +6,10 @@ use crate::{auth::AuthUser, error::AppError, models::AiMealItem, AppState};
 
 #[derive(Debug, Deserialize)]
 pub struct AnalyzeMealRequest {
+    #[serde(default)]
     pub text: String,
+    pub image_base64: Option<String>,
+    pub image_mime_type: Option<String>,
     pub current_weight_kg: Option<f64>,
     pub target_kcal: Option<i32>,
     pub target_protein_g: Option<i32>,
@@ -51,9 +54,30 @@ pub async fn analyze_meal(
     Json(payload): Json<AnalyzeMealRequest>,
 ) -> Result<Json<AnalyzeMealResponse>, AppError> {
     let text = payload.text.trim();
-    if text.is_empty() {
-        return Err(AppError::BadRequest("กรุณาพิมพ์รายการอาหารที่กิน".to_string()));
+    let image_b64 = payload
+        .image_base64
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    if text.is_empty() && image_b64.is_none() {
+        return Err(AppError::BadRequest(
+            "กรุณาพิมพ์รายการอาหารหรือแนบรูปอาหาร".to_string(),
+        ));
     }
+
+    if let Some(b64) = image_b64 {
+        if b64.len() > 5_500_000 {
+            return Err(AppError::BadRequest("ไฟล์รูปภาพใหญ่เกินไป".to_string()));
+        }
+    }
+
+    let image_mime = payload
+        .image_mime_type
+        .as_deref()
+        .map(str::trim)
+        .filter(|m| m.starts_with("image/"))
+        .unwrap_or("image/jpeg");
 
     let api_key = state.config.gemini_api_key.as_deref().ok_or_else(|| {
         AppError::BadRequest("ยังไม่ได้ตั้งค่า GEMINI_API_KEY บนเซิร์ฟเวอร์".to_string())
@@ -61,19 +85,38 @@ pub async fn analyze_meal(
 
     let prompt = build_meal_prompt(
         text,
+        image_b64.is_some(),
         payload.current_weight_kg.unwrap_or(45.0),
         payload.target_kcal.unwrap_or(2350),
         payload.target_protein_g.unwrap_or(85),
         payload.meal_slot_hint.as_deref(),
     );
 
+    let parts = build_gemini_parts(&prompt, image_b64, image_mime);
     let client = reqwest::Client::new();
-    let raw_text = call_gemini_with_fallback(&client, api_key, &prompt).await?;
+    let raw_text = call_gemini_with_fallback(&client, api_key, parts).await?;
 
     let result = parse_meal_json(&raw_text)
         .map_err(|e| AppError::Internal(format!("Invalid JSON from Gemini: {e}")))?;
 
     Ok(Json(result))
+}
+
+pub fn build_gemini_parts(
+    prompt: &str,
+    image_base64: Option<&str>,
+    image_mime_type: &str,
+) -> Vec<serde_json::Value> {
+    let mut parts = vec![json!({ "text": prompt })];
+    if let Some(b64) = image_base64 {
+        parts.push(json!({
+            "inline_data": {
+                "mime_type": image_mime_type,
+                "data": b64
+            }
+        }));
+    }
+    parts
 }
 
 #[derive(Debug, Deserialize)]
@@ -92,11 +135,11 @@ struct ModelEntry {
 async fn call_gemini_with_fallback(
     client: &reqwest::Client,
     api_key: &str,
-    prompt: &str,
+    parts: Vec<serde_json::Value>,
 ) -> Result<String, AppError> {
     let body = json!({
         "contents": [{
-            "parts": [{ "text": prompt }]
+            "parts": parts
         }],
         "generationConfig": {
             "temperature": 0.2,
@@ -282,22 +325,32 @@ async fn discover_flash_models(
 
 pub fn build_meal_prompt(
     text: &str,
+    has_image: bool,
     weight_kg: f64,
     target_kcal: i32,
     target_protein_g: i32,
     slot_hint: Option<&str>,
 ) -> String {
     let slot = slot_hint.unwrap_or("auto");
+    let source_desc = if has_image && text.is_empty() {
+        "วิเคราะห์อาหารและปริมาณจากรูปภาพที่แนบมา".to_string()
+    } else if has_image {
+        format!("วิเคราะห์อาหารจากรูปภาพที่แนบมา พร้อมข้อมูลเพิ่มเติมจากผู้ใช้: \"{text}\"")
+    } else {
+        format!("รายการที่ผู้ใช้พิมพ์: \"{text}\"")
+    };
+
     format!(
         r#"คุณคือโภชนากรสายเพิ่มกล้ามเนื้อและเพิ่มน้ำหนัก (Clean Bulk) สำหรับคนไทย
-จงวิเคราะห์รายการอาหารที่ผู้ใช้พิมพ์แล้วตอบเป็น JSON เท่านั้น
+จงวิเคราะห์รายการอาหารและกะปริมาณเป็นส่วนย่อยๆ แล้วตอบเป็น JSON เท่านั้น
 
 ข้อมูลผู้ใช้: น้ำหนัก {weight_kg:.1} กก., เป้าหมายวันละ ~{target_kcal} kcal, โปรตีน ~{target_protein_g}g
 บริบทมื้ออาหาร (ถ้ามี): {slot}
-รายการที่ผู้ใช้พิมพ์: "{text}"
+{source_desc}
 
 หมายเหตุ:
-- ถ้ามีการพูดถึงเกนเนอร์ / BAAM MASS SOY XXXXL / mass gainer ให้ประมาณ ~550 kcal, โปรตีน 23g, คาร์บ 105g, ไขมัน 3g ต่อ 1 สกู๊ป (ถ้าไม่ระบุจำนวนสกู๊ปให้ถือว่า 2 สกู๊ปถ้าเขียนว่า 1 แก้ว/เซิร์ฟ หรือ 1 สกู๊ปถ้าเขียน 1 ช้อน/สกู๊ป)
+- ถ้ามีรูปภาพ ให้แยกแต่ละอย่างที่เห็นในจาน/แก้วพร้อมปริมาณคร่าวๆ ในชื่อ (เช่น "ข้าวสวย ~1.5 ทัพพี", "ไก่ย่าง ~120g")
+- ถ้ามีการพูดถึงหรือเห็นเกนเนอร์ / BAAM MASS SOY XXXXL / mass gainer ให้ประมาณ ~550 kcal, โปรตีน 23g, คาร์บ 105g, ไขมัน 3g ต่อ 1 สกู๊ป (ถ้าไม่ระบุจำนวนสกู๊ปให้ถือว่า 2 สกู๊ปถ้าเขียนว่า 1 แก้ว/เซิร์ฟ หรือ 1 สกู๊ปถ้าเขียน 1 ช้อน/สกู๊ป)
 - `matched_checklist_ids` เลือกได้จาก: "meal_breakfast", "meal_lunch", "meal_dinner", "gainer"
 - `bulk_tip` ให้คำแนะนำสั้นๆ 1 ประโยคภาษาไทยที่เป็นมิตรและช่วยสายเพิ่มน้ำหนัก
 
@@ -348,5 +401,16 @@ mod tests {
         assert_eq!(parsed.total_kcal, 620);
         assert_eq!(parsed.total_protein_g, 24);
         assert_eq!(parsed.matched_checklist_ids, vec!["meal_lunch"]);
+    }
+
+    #[test]
+    fn builds_multimodal_parts_with_optional_image() {
+        let text_only = build_gemini_parts("prompt", None, "image/jpeg");
+        assert_eq!(text_only.len(), 1);
+
+        let with_img = build_gemini_parts("prompt", Some("abcd"), "image/jpeg");
+        assert_eq!(with_img.len(), 2);
+        assert_eq!(with_img[1]["inline_data"]["mime_type"], "image/jpeg");
+        assert_eq!(with_img[1]["inline_data"]["data"], "abcd");
     }
 }

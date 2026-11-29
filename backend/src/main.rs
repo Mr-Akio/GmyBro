@@ -6,6 +6,7 @@ mod routes;
 mod seed;
 
 use axum::{
+    extract::DefaultBodyLimit,
     http::{header, HeaderValue, Method},
     routing::{get, post, put},
     Router,
@@ -75,7 +76,10 @@ async fn main() {
         .route("/api/weight", get(routes::weight::list_weights))
         .route("/api/weight", post(routes::weight::upsert_weight))
         .route("/api/stats/heatmap", get(routes::stats::get_heatmap))
-        .route("/api/ai/analyze-meal", post(routes::ai::analyze_meal))
+        .route(
+            "/api/ai/analyze-meal",
+            post(routes::ai::analyze_meal).layer(DefaultBodyLimit::max(6 * 1024 * 1024)),
+        )
         .route("/api/sync", post(routes::sync::sync_all))
         .layer(TraceLayer::new_for_http())
         .layer(cors)

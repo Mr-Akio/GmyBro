@@ -1,9 +1,24 @@
 <script lang="ts">
-  import { Check, Edit3, Loader2, Minus, Plus, RotateCcw, Scale, Sparkles, Trash2, Utensils } from 'lucide-svelte';
+  import {
+    Camera,
+    Check,
+    Edit3,
+    ImagePlus,
+    Loader2,
+    Minus,
+    Plus,
+    RotateCcw,
+    Scale,
+    Sparkles,
+    Trash2,
+    Utensils,
+    X
+  } from 'lucide-svelte';
   import { analyzeMealWithAi } from '../lib/api';
   import { vibrate } from '../lib/audio';
   import { calculateBulkTargets, estimateDayIntake } from '../lib/calculators';
   import { formatLocalDate } from '../lib/date';
+  import { compressFoodImage, type CompressedImage } from '../lib/image';
   import {
     appState,
     saveNutritionDay,
@@ -43,24 +58,59 @@
     Math.min(100, Math.round((intake.proteinG / Math.max(1, targets.targetProteinG)) * 100))
   );
 
-  // Gemini AI Meal Analyzer
+  // Gemini AI Meal Analyzer (Text + Photo)
   let mealPrompt = $state('');
+  let attachedPhoto = $state<CompressedImage | null>(null);
+  let portionScale = $state<number>(1);
   let analyzingMeal = $state(false);
   let aiError = $state('');
 
+  async function handlePhotoSelected(e: Event) {
+    const input = e.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    aiError = '';
+    try {
+      attachedPhoto = await compressFoodImage(file);
+      portionScale = 1;
+      vibrate(25);
+    } catch (err) {
+      aiError = err instanceof Error ? err.message : 'ไม่สามารถโหลดรูปภาพได้';
+    } finally {
+      input.value = '';
+    }
+  }
+
+  function clearAttachedPhoto() {
+    attachedPhoto = null;
+    portionScale = 1;
+  }
+
   async function handleAnalyzeMeal() {
     const text = mealPrompt.trim();
-    if (!text || analyzingMeal) return;
+    if ((!text && !attachedPhoto) || analyzingMeal) return;
     analyzingMeal = true;
     aiError = '';
     try {
       const res = await analyzeMealWithAi({
         state: $appState,
         text,
+        imageBase64: attachedPhoto?.base64,
+        imageMimeType: attachedPhoto?.mimeType,
         currentWeightKg: latestWeight,
         targetKcal: targets.targetKcal,
         targetProteinG: targets.targetProteinG
       });
+
+      const scale = attachedPhoto ? portionScale : 1;
+      const scaledItems = (res.items ?? []).map((item) => ({
+        ...item,
+        name: scale !== 1 ? `${item.name} (${scale}x)` : item.name,
+        kcal: Math.round(item.kcal * scale),
+        protein_g: Math.round(item.protein_g * scale),
+        carbs_g: Math.round(item.carbs_g * scale),
+        fat_g: Math.round(item.fat_g * scale)
+      }));
 
       const mergedIds = Array.from(
         new Set([...dayLog.checked_item_ids, ...(res.matched_checklist_ids ?? [])])
@@ -81,15 +131,17 @@
         checked_item_ids: mergedIds,
         gainer_scoops: nextScoops,
         protein_snacks: snacksDraft,
-        estimated_kcal: baseKcal + (res.total_kcal || 0),
-        estimated_protein_g: baseProt + (res.total_protein_g || 0),
-        estimated_carbs_g: baseCarbs + (res.total_carbs_g || 0),
-        estimated_fat_g: baseFat + (res.total_fat_g || 0),
-        ai_entries: [...(dayLog.ai_entries ?? []), ...(res.items ?? [])],
+        estimated_kcal: baseKcal + Math.round((res.total_kcal || 0) * scale),
+        estimated_protein_g: baseProt + Math.round((res.total_protein_g || 0) * scale),
+        estimated_carbs_g: baseCarbs + Math.round((res.total_carbs_g || 0) * scale),
+        estimated_fat_g: baseFat + Math.round((res.total_fat_g || 0) * scale),
+        ai_entries: [...(dayLog.ai_entries ?? []), ...scaledItems],
         ai_tip: res.bulk_tip || ''
       });
 
       mealPrompt = '';
+      attachedPhoto = null;
+      portionScale = 1;
       vibrate(35);
     } catch (err) {
       aiError = err instanceof Error ? err.message : 'คำนวณอาหารไม่สำเร็จ';
@@ -274,23 +326,88 @@
       </div>
     </div>
 
-    <!-- Gemini AI Input -->
+    <!-- Gemini AI Input (Text + Photo Scanner) -->
     <div class="mt-4 border-t border-zinc-800 pt-3">
-      <label for="ai-meal-input" class="block text-xs font-medium text-zinc-300">
-        พิมพ์สิ่งที่กิน ให้ Gemini AI คำนวณแคลอรี่ + ติ๊กเช็กลิสต์ให้อัตโนมัติ
-      </label>
+      <div class="flex items-center justify-between gap-2">
+        <label for="ai-meal-input" class="block text-xs font-medium text-zinc-300">
+          ถ่ายรูป หรือพิมพ์สิ่งที่กิน ให้ Gemini AI คำนวณแคลอรี่
+        </label>
+        <div class="flex shrink-0 items-center gap-1.5">
+          <label class="flex cursor-pointer items-center gap-1 rounded-xl border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-[11px] font-semibold text-cyan-300 active:scale-95">
+            <Camera class="h-3.5 w-3.5" />
+            ถ่ายรูป
+            <input
+              type="file"
+              accept="image/*"
+              capture="environment"
+              onchange={handlePhotoSelected}
+              class="hidden"
+            />
+          </label>
+          <label class="flex cursor-pointer items-center gap-1 rounded-xl border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-300 active:scale-95">
+            <ImagePlus class="h-3.5 w-3.5" />
+            อัลบั้ม
+            <input
+              type="file"
+              accept="image/*"
+              onchange={handlePhotoSelected}
+              class="hidden"
+            />
+          </label>
+        </div>
+      </div>
+
+      {#if attachedPhoto}
+        <div class="mt-2.5 flex items-center gap-3 rounded-xl border border-cyan-500/30 bg-zinc-950/80 p-2.5">
+          <div class="relative shrink-0">
+            <img
+              src={attachedPhoto.previewDataUrl}
+              alt="อาหารที่เลือก"
+              class="h-16 w-16 rounded-lg object-cover"
+            />
+            <button
+              type="button"
+              onclick={clearAttachedPhoto}
+              class="absolute -top-1.5 -right-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-rose-500 text-white shadow"
+              aria-label="ลบรูป"
+            >
+              <X class="h-3 w-3" />
+            </button>
+          </div>
+          <div class="flex-1 text-xs">
+            <div class="font-semibold text-cyan-300">แนบรูปอาหารแล้ว</div>
+            <div class="mt-1 flex items-center gap-1">
+              <span class="text-[11px] text-zinc-400">สัดส่วน:</span>
+              {#each [0.5, 1, 1.5, 2] as sc}
+                <button
+                  type="button"
+                  onclick={() => (portionScale = sc)}
+                  class="rounded-lg px-2 py-0.5 text-[11px] font-bold {portionScale === sc
+                    ? 'bg-cyan-400 text-zinc-950'
+                    : 'bg-zinc-800 text-zinc-400'}"
+                >
+                  {sc}x
+                </button>
+              {/each}
+            </div>
+          </div>
+        </div>
+      {/if}
+
       <div class="mt-2 flex gap-2">
         <input
           id="ai-meal-input"
           type="text"
           bind:value={mealPrompt}
           onkeydown={(e) => e.key === 'Enter' && handleAnalyzeMeal()}
-          placeholder="เช่น ข้าวมันไก่ 1 จาน + ไข่ต้ม 2 ฟอง + เกนเนอร์ 2 สกู๊ป"
+          placeholder={attachedPhoto
+            ? 'โน้ตเพิ่ม (ถ้ามี) เช่น ข้าวพิเศษ, ไข่ 2 ฟอง'
+            : 'เช่น ข้าวมันไก่ 1 จาน + ไข่ต้ม 2 ฟอง + เกนเนอร์ 2 สกู๊ป'}
           class="flex-1 rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-sm text-white placeholder:text-zinc-500"
         />
         <button
           type="button"
-          disabled={analyzingMeal || !mealPrompt.trim()}
+          disabled={analyzingMeal || (!mealPrompt.trim() && !attachedPhoto)}
           onclick={handleAnalyzeMeal}
           class="flex shrink-0 items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2.5 text-xs font-bold text-zinc-950 disabled:opacity-50 active:scale-95"
         >

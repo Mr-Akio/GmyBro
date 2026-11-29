@@ -127,11 +127,14 @@ export async function syncWithServer(state: GmyBroState): Promise<SyncResponse> 
 export async function analyzeMealWithAi(params: {
   state: GmyBroState;
   text: string;
+  imageBase64?: string;
+  imageMimeType?: string;
   currentWeightKg: number;
   targetKcal: number;
   targetProteinG: number;
 }): Promise<AnalyzeMealResult> {
-  const { state, text, currentWeightKg, targetKcal, targetProteinG } = params;
+  const { state, text, imageBase64, imageMimeType, currentWeightKg, targetKcal, targetProteinG } =
+    params;
   const base = normalizeUrl(state.sync.apiBaseUrl);
 
   // Preferred secure path: via Rust backend behind PIN JWT
@@ -147,6 +150,8 @@ export async function analyzeMealWithAi(params: {
         },
         body: JSON.stringify({
           text,
+          image_base64: imageBase64 ?? null,
+          image_mime_type: imageMimeType ?? null,
           current_weight_kg: currentWeightKg,
           target_kcal: targetKcal,
           target_protein_g: targetProteinG
@@ -172,18 +177,37 @@ export async function analyzeMealWithAi(params: {
     throw new Error('กรุณาเชื่อมต่อ Rust API หรือใส่ Gemini API Key ในปุ่ม Cloud มุมขวาบนก่อนครับ');
   }
 
+  const hasImage = Boolean(imageBase64);
+  const sourceDesc =
+    hasImage && !text.trim()
+      ? 'วิเคราะห์อาหารและปริมาณจากรูปภาพที่แนบมา'
+      : hasImage
+        ? `วิเคราะห์อาหารจากรูปภาพที่แนบมา พร้อมข้อมูลเพิ่มเติมจากผู้ใช้: "${text}"`
+        : `รายการที่ผู้ใช้พิมพ์: "${text}"`;
+
   const prompt = `คุณคือโภชนากรสายเพิ่มกล้ามเนื้อและเพิ่มน้ำหนัก (Clean Bulk) สำหรับคนไทย
-จงวิเคราะห์รายการอาหารที่ผู้ใช้พิมพ์แล้วตอบเป็น JSON เท่านั้น
+จงวิเคราะห์รายการอาหารและกะปริมาณเป็นส่วนย่อยๆ แล้วตอบเป็น JSON เท่านั้น
 ข้อมูลผู้ใช้: น้ำหนัก ${currentWeightKg.toFixed(1)} กก., เป้าหมายวันละ ~${targetKcal} kcal, โปรตีน ~${targetProteinG}g
-รายการที่ผู้ใช้พิมพ์: "${text}"
+${sourceDesc}
 
 หมายเหตุ:
-- ถ้ามีการพูดถึงเกนเนอร์ / BAAM MASS SOY XXXXL / mass gainer ให้ประมาณ ~550 kcal, โปรตีน 23g, คาร์บ 105g, ไขมัน 3g ต่อ 1 สกู๊ป (ถ้าเขียน 1 แก้ว/เซิร์ฟ ให้ถือว่า 2 สกู๊ป)
+- ถ้ามีรูปภาพ ให้แยกแต่ละอย่างที่เห็นในจาน/แก้วพร้อมปริมาณคร่าวๆ ในชื่อ (เช่น "ข้าวสวย ~1.5 ทัพพี", "ไก่ย่าง ~120g")
+- ถ้ามีการพูดถึงหรือเห็นเกนเนอร์ / BAAM MASS SOY XXXXL / mass gainer ให้ประมาณ ~550 kcal, โปรตีน 23g, คาร์บ 105g, ไขมัน 3g ต่อ 1 สกู๊ป (ถ้าเขียน 1 แก้ว/เซิร์ฟ ให้ถือว่า 2 สกู๊ป)
 - matched_checklist_ids เลือกได้จาก: "meal_breakfast", "meal_lunch", "meal_dinner", "gainer"
 - bulk_tip ให้คำแนะนำสั้นๆ 1 ประโยคภาษาไทย
 
 ตอบเป็น JSON รูปแบบนี้เป๊ะๆ:
 {"items":[{"name":"ชื่ออาหาร","kcal":500,"protein_g":20,"carbs_g":65,"fat_g":15}],"total_kcal":500,"total_protein_g":20,"total_carbs_g":65,"total_fat_g":15,"matched_checklist_ids":["meal_lunch"],"gainer_scoops_delta":0,"bulk_tip":"คำแนะนำสั้นๆ"}`;
+
+  const parts: Array<Record<string, unknown>> = [{ text: prompt }];
+  if (imageBase64) {
+    parts.push({
+      inline_data: {
+        mime_type: imageMimeType ?? 'image/jpeg',
+        data: imageBase64
+      }
+    });
+  }
 
   const localCandidates = [
     'gemini-3.5-flash-lite',
@@ -200,7 +224,7 @@ export async function analyzeMealWithAi(params: {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
+          contents: [{ parts }],
           generationConfig: {
             temperature: 0.2,
             responseMimeType: 'application/json'
