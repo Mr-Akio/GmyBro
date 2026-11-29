@@ -217,9 +217,8 @@ pub struct RecommendedSettingsPatch {
 
 pub fn build_gemini_http_client() -> reqwest::Client {
     reqwest::Client::builder()
-        .http1_only()
-        .connect_timeout(std::time::Duration::from_secs(10))
-        .timeout(std::time::Duration::from_secs(75))
+        .connect_timeout(std::time::Duration::from_secs(8))
+        .timeout(std::time::Duration::from_secs(30))
         .build()
         .unwrap_or_else(|_| reqwest::Client::new())
 }
@@ -340,7 +339,7 @@ async fn fetch_research_grounding(
     if let Ok(res) = client
         .post(url)
         .header("x-goog-api-key", api_key)
-        .timeout(std::time::Duration::from_secs(12))
+        .timeout(std::time::Duration::from_secs(8))
         .json(&body)
         .send()
         .await
@@ -462,8 +461,8 @@ async fn call_gemini_with_fallback(
         ]
     } else {
         vec![
-            "gemini-3.8-flash".to_string(),
             "gemini-flash-latest".to_string(),
+            "gemini-3.8-flash".to_string(),
             "gemini-3.6-flash".to_string(),
             "gemini-3-flash".to_string(),
         ]
@@ -472,7 +471,7 @@ async fn call_gemini_with_fallback(
     for model in &candidates {
         match try_generate_with_retry(client, api_key, model, &body).await {
             Ok(text) => return Ok(text),
-            Err(TryError::NotFound) | Err(TryError::Overloaded) => continue,
+            Err(TryError::NotFound) | Err(TryError::Overloaded) | Err(TryError::TimedOut) => continue,
             Err(TryError::Other(err)) => return Err(err),
         }
     }
@@ -488,7 +487,7 @@ async fn call_gemini_with_fallback(
     for model in &candidates {
         match try_generate_with_retry(client, api_key, model, &body).await {
             Ok(text) => return Ok(text),
-            Err(TryError::NotFound) | Err(TryError::Overloaded) => continue,
+            Err(TryError::NotFound) | Err(TryError::Overloaded) | Err(TryError::TimedOut) => continue,
             Err(TryError::Other(err)) => return Err(err),
         }
     }
@@ -501,6 +500,7 @@ async fn call_gemini_with_fallback(
 enum TryError {
     NotFound,
     Overloaded,
+    TimedOut,
     Other(AppError),
 }
 
@@ -512,7 +512,7 @@ async fn try_generate_with_retry(
 ) -> Result<String, TryError> {
     match try_generate(client, api_key, model, body).await {
         Err(TryError::Overloaded) => {
-            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(350)).await;
             try_generate(client, api_key, model, body).await
         }
         other => other,
@@ -543,7 +543,7 @@ async fn try_generate(
             let safe_err = e.without_url();
             tracing::error!("Gemini request error on '{}': {:?}", clean_model, safe_err);
             if safe_err.is_timeout() || safe_err.is_connect() || safe_err.is_request() {
-                return Err(TryError::Overloaded);
+                return Err(TryError::TimedOut);
             }
             return Err(TryError::Other(AppError::Internal(format!(
                 "เชื่อมต่อ Gemini ไม่สำเร็จ: {safe_err}"

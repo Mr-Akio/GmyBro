@@ -315,7 +315,10 @@ export async function recommendPlanWithAi(
   // Preferred path: Rust backend (Search Grounding via 2.5 + Synthesis via Gemini 3.8 Flash)
   if (base && state.sync.token) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 95000);
+    const timer = setTimeout(
+      () => controller.abort(new Error('หมดเวลารอเซิร์ฟเวอร์ (Render อาจกำลังตื่น) กรุณากดใหม่อีกครั้ง')),
+      95000
+    );
     try {
       const res = await fetch(`${base}/api/ai/recommend-plan`, {
         method: 'POST',
@@ -360,7 +363,7 @@ export async function recommendPlanWithAi(
 ตอบเป็น JSON รูปแบบ:
 {"model_used":"Gemini 3.8 Flash","grounded_with_search":false,"program_name":"ชื่อโปรแกรม","coach_summary":"...","science_takeaways":["..."],"references":[{"citation":"Morton et al. (2018), Br J Sports Med","finding":"...","url":"https://pubmed.ncbi.nlm.nih.gov/28698222/"}],"nutrition_plan":{"daily_kcal":2400,"protein_g":90,"carbs_g":330,"fat_g":67,"surplus_kcal":350,"meal_advice":"...","protein_list":["อกไก่/หมู 150g (~35g โปรตีน)"]},"settings_patch":{"start_weight":${req.weight_kg},"target_weight_min":50,"target_weight_max":55,"default_rest_seconds":90,"height_cm":${req.height_cm},"age":${req.age},"sex":"${req.sex}","activity_multiplier":1.5,"bulk_surplus_kcal":350,"protein_per_kg":1.8},"splits":[{"key":"full_a","title":"Full Body A","subtitle":"ทั้งตัว","badge":"จันทร์","duration":"~35 นาที","weekdays":[1]}],"exercises":[{"id":"pushups","split_key":"full_a","sort_order":1,"name_en":"Push-ups","name_th":"วิดพื้น","muscle_group":"อก","metric_type":"reps","per_side":false,"target_sets":4,"target_min":8,"target_max":12,"tiers":["วางเข่า","ปกติ","สะพายเป้"],"current_tier_index":1,"notes":"ลงช้า 3 วิ"}]}`;
 
-  const candidates = ['gemini-3.8-flash', 'gemini-flash-latest', 'gemini-3.6-flash'];
+  const candidates = ['gemini-flash-latest', 'gemini-3.8-flash', 'gemini-3.6-flash'];
   let res: Response | null = null;
   for (const model of candidates) {
     res = await fetch(
