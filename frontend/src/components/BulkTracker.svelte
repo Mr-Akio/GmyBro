@@ -222,7 +222,7 @@
   );
 </script>
 
-<div class="space-y-4 pb-6">
+<div class="space-y-4 pb-28">
   <!-- Smart Bulk Macro Progress + Gemini AI Calculator -->
   <section class="rounded-2xl border border-zinc-800 bg-zinc-900 p-4">
     <div class="flex items-start justify-between gap-2">

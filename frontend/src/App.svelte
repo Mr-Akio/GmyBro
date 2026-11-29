@@ -12,9 +12,9 @@
   let syncModalOpen = $state(false);
 </script>
 
-<div class="mx-auto flex h-dvh max-w-md flex-col overflow-hidden bg-zinc-950 text-zinc-100">
-  <!-- Compact Top App Bar (Flex-pinned for standalone PWA) -->
-  <header class="z-20 flex shrink-0 items-center justify-between border-b border-zinc-900 bg-zinc-950 px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3">
+<div class="mx-auto min-h-dvh max-w-md bg-zinc-950 text-zinc-100">
+  <!-- Fixed Top App Bar (stays sharp below status bar & never disappears on scroll) -->
+  <header class="fixed inset-x-0 top-0 z-30 mx-auto flex max-w-md items-center justify-between border-b border-zinc-800/80 bg-zinc-950 px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3">
     <div class="flex items-center gap-2">
       <div class="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-500 font-black text-zinc-950">
         G
@@ -51,8 +51,8 @@
     </button>
   </header>
 
-  <!-- Scrollable Main Content -->
-  <main class="flex-1 overflow-y-auto overscroll-y-contain px-3 pt-3 pb-4">
+  <!-- Main Content -->
+  <main class="px-3 pt-[calc(4.5rem+env(safe-area-inset-top))]">
     {#if activeTab === 'workout'}
       <ActiveWorkout />
     {:else if activeTab === 'bulk'}
@@ -64,8 +64,8 @@
     {/if}
   </main>
 
-  <!-- Bottom Mobile Tab Bar (Flex-pinned, never disappears on Home Screen PWA) -->
-  <nav class="z-30 shrink-0 border-t border-zinc-800/80 bg-zinc-950 px-2 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+  <!-- Bottom Mobile Tab Bar -->
+  <nav class="fixed inset-x-0 bottom-0 z-30 mx-auto max-w-md border-t border-zinc-800/80 bg-zinc-950/95 px-2 pt-2 pb-[max(0.65rem,env(safe-area-inset-bottom))] backdrop-blur">
     <div class="grid grid-cols-4 gap-1">
       {#each [
         { key: 'workout', label: 'เล่นวันนี้', icon: Dumbbell },

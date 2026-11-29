@@ -101,7 +101,7 @@
   );
 </script>
 
-<div class="space-y-4 pb-6">
+<div class="space-y-4 pb-28">
   <!-- Weight & Rest Settings -->
   <section class="rounded-2xl border border-zinc-800 bg-zinc-900 p-4">
     <div class="flex items-center gap-2">

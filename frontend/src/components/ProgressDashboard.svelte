@@ -101,7 +101,7 @@
   });
 </script>
 
-<div class="space-y-4 pb-6">
+<div class="space-y-4 pb-28">
   <!-- Summary KPI Row -->
   <div class="grid grid-cols-3 gap-2.5">
     <div class="rounded-2xl border border-zinc-800 bg-zinc-900 p-3">
