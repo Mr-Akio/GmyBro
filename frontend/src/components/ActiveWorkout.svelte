@@ -320,20 +320,20 @@
     </div>
 
     <!-- Split Switcher -->
-    <div class="mt-3 flex gap-1.5 overflow-x-auto pb-1">
+    <div class="mt-3 flex gap-1 overflow-x-auto pb-1">
       {#each ['upper_a', 'lower_a', 'upper_b', 'lower_b', 'rest'] as key (key)}
         {@const splitKey = key as SplitKey}
         <button
           type="button"
           onclick={() => (activeSplit = splitKey)}
-          class="shrink-0 rounded-xl px-3 py-1.5 text-xs font-semibold transition active:scale-95 {activeSplit ===
+          class="shrink-0 rounded-xl px-2.5 py-1.5 text-[11px] font-semibold transition active:scale-95 {activeSplit ===
           splitKey
             ? 'bg-emerald-500 text-zinc-950'
             : 'bg-zinc-800 text-zinc-400 hover:text-zinc-200'}"
         >
-          {SPLIT_META[splitKey].title}
+          {splitKey === 'rest' ? 'Rest' : SPLIT_META[splitKey].title}
           {#if splitKey === scheduledSplit}
-            <span class="ml-1 opacity-75">•</span>
+            <span class="ml-0.5 opacity-75">•</span>
           {/if}
         </button>
       {/each}
