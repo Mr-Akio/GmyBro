@@ -13,7 +13,7 @@
   viewBox="0 0 96 96"
   fill="none"
   class="shrink-0 {mood === 'celebrating' ? 'animate-bounce' : ''}"
-  aria-label="GmyBro Mascot"
+  aria-label="Gym Bro Mascot"
 >
   <!-- Dumbbell Ears / Side Plates -->
   <rect x="6" y="32" width="12" height="32" rx="6" fill="#059669" />

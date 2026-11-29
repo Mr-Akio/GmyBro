@@ -1,4 +1,4 @@
-# GmyBro — Home Bulk & Bodyweight Workout Tracker
+# Gym Bro (GmyBro) — Home Bulk & Bodyweight Workout Tracker
 
 แอปออกกำลังกายสาย **เพิ่มน้ำหนัก (Bulk)** และ **Bodyweight ที่บ้าน** แบบ **Offline-First PWA** คู่กับ **Rust (Axum + SQLx) Backend** และ **PostgreSQL**
 

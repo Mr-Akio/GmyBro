@@ -11,8 +11,8 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['icon.svg'],
       manifest: {
-        name: 'GmyBro — Home Bulk & Bodyweight Tracker',
-        short_name: 'GmyBro',
+        name: 'Gym Bro — Home Bulk & Bodyweight Tracker',
+        short_name: 'Gym Bro',
         description: 'Minimalist offline-first workout & bulk tracker for home calisthenics.',
         theme_color: '#09090b',
         background_color: '#09090b',

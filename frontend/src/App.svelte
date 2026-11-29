@@ -37,7 +37,7 @@
       </div>
       <div>
         <div class="flex items-center gap-1.5">
-          <span class="text-base font-extrabold tracking-tight text-white">GmyBro</span>
+          <span class="text-base font-extrabold tracking-tight text-white">Gym Bro</span>
           <span class="rounded-md border border-emerald-500/30 bg-emerald-500/15 px-1.5 py-0.5 text-[11px] font-bold tabular-nums text-emerald-300">
             Lv.{game.level}
           </span>
