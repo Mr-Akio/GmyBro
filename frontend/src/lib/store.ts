@@ -255,6 +255,19 @@ export function deleteExercise(exerciseId: string): void {
   }));
 }
 
+export function applyAiPlan(settingsPatch: AppSettings, exercises: Exercise[]): void {
+  const now = new Date().toISOString();
+  mutate((s) => ({
+    ...s,
+    settings: { ...s.settings, ...settingsPatch },
+    exercises: exercises.map((ex, idx) => ({
+      ...ex,
+      sort_order: ex.sort_order || idx + 1,
+      updated_at: now
+    }))
+  }));
+}
+
 export function updateChecklistItems(items: NutritionChecklistItem[]): void {
   mutate((s) => ({ ...s, checklist_items: items }));
 }

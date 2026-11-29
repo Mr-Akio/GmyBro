@@ -28,12 +28,14 @@
     upgradeExerciseTier
   } from '../lib/store';
   import type { Exercise, FatigueRating, SetLogEntry, SplitKey, WorkoutLog } from '../lib/types';
+  import AiPlanWizardModal from './AiPlanWizardModal.svelte';
 
   const today = formatLocalDate();
   const scheduledSplit = splitForDate(today);
   let activeSplit = $state<SplitKey>(scheduledSplit);
   let showRules = $state(false);
   let soundEnabled = $state(true);
+  let aiWizardOpen = $state(false);
 
   // Screen Wake Lock
   const wakeLock = new WakeLockController();
@@ -295,6 +297,15 @@
       </div>
 
       <div class="flex items-center gap-1.5">
+        <button
+          type="button"
+          onclick={() => (aiWizardOpen = true)}
+          class="flex h-10 items-center gap-1 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-2.5 text-xs font-bold text-emerald-300 active:scale-95"
+          title="ให้ AI จัดตารางฝึกและโภชนาการให้"
+        >
+          <Sparkles class="h-3.5 w-3.5" />
+          AI จัดตาราง
+        </button>
         <button
           type="button"
           onclick={() => (soundEnabled = !soundEnabled)}
@@ -739,3 +750,15 @@
     </div>
   </div>
 {/if}
+
+<AiPlanWizardModal
+  open={aiWizardOpen}
+  onclose={() => (aiWizardOpen = false)}
+  onapplied={() => {
+    draftSets = {};
+    draftFatigue = {};
+    if (activeSplit === 'rest') {
+      activeSplit = 'upper_a';
+    }
+  }}
+/>

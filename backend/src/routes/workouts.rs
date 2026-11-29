@@ -57,7 +57,7 @@ pub async fn get_today_workout(
     }
 
     let exercise_rows = sqlx::query_as::<_, ExerciseRow>(
-        "SELECT * FROM exercises WHERE split_key = $1 ORDER BY sort_order ASC",
+        "SELECT * FROM exercises WHERE split_key = $1 AND active = TRUE ORDER BY sort_order ASC",
     )
     .bind(&active_split)
     .fetch_all(&state.pool)

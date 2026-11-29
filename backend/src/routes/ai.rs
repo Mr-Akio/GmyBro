@@ -94,12 +94,200 @@ pub async fn analyze_meal(
 
     let parts = build_gemini_parts(&prompt, image_b64, image_mime);
     let client = reqwest::Client::new();
-    let raw_text = call_gemini_with_fallback(&client, api_key, parts).await?;
+    let raw_text = call_gemini_with_fallback(&client, api_key, parts, true).await?;
 
     let result = parse_meal_json(&raw_text)
         .map_err(|e| AppError::Internal(format!("Invalid JSON from Gemini: {e}")))?;
 
     Ok(Json(result))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RecommendPlanRequest {
+    pub weight_kg: f64,
+    pub height_cm: f64,
+    pub age: i32,
+    pub sex: String,
+    pub goal: String,     // "bulk_muscle" | "weight_gain" | "recomp"
+    pub location: String, // "home_bodyweight" | "home_dumbbells" | "gym"
+    #[serde(default)]
+    pub days_per_week: i32,
+    #[serde(default)]
+    pub minutes_per_session: i32,
+    #[serde(default)]
+    pub focus_area: String,
+    #[serde(default)]
+    pub extra_note: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecommendedExercise {
+    pub id: String,
+    pub split_key: String,
+    pub sort_order: i32,
+    pub name_en: String,
+    pub name_th: String,
+    pub muscle_group: String,
+    pub metric_type: String,
+    pub per_side: bool,
+    pub target_sets: i32,
+    pub target_min: i32,
+    pub target_max: i32,
+    pub tiers: Vec<String>,
+    pub current_tier_index: i32,
+    pub notes: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecommendPlanResponse {
+    pub model_used: String,
+    pub grounded_with_search: bool,
+    pub coach_summary: String,
+    pub science_takeaways: Vec<String>,
+    pub nutrition_plan: NutritionRecommendation,
+    pub settings_patch: RecommendedSettingsPatch,
+    pub exercises: Vec<RecommendedExercise>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NutritionRecommendation {
+    pub daily_kcal: i32,
+    pub protein_g: i32,
+    pub carbs_g: i32,
+    pub fat_g: i32,
+    pub surplus_kcal: i32,
+    pub meal_advice: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecommendedSettingsPatch {
+    pub start_weight: f64,
+    pub target_weight_min: f64,
+    pub target_weight_max: f64,
+    pub default_rest_seconds: i32,
+    pub height_cm: f64,
+    pub age: i32,
+    pub sex: String,
+    pub activity_multiplier: f64,
+    pub bulk_surplus_kcal: i32,
+    pub protein_per_kg: f64,
+}
+
+pub async fn recommend_plan(
+    _auth: AuthUser,
+    State(state): State<AppState>,
+    Json(payload): Json<RecommendPlanRequest>,
+) -> Result<Json<RecommendPlanResponse>, AppError> {
+    let api_key = state.config.gemini_api_key.as_deref().ok_or_else(|| {
+        AppError::BadRequest("ยังไม่ได้ตั้งค่า GEMINI_API_KEY บนเซิร์ฟเวอร์".to_string())
+    })?;
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(45))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new());
+
+    // Step 1: Ground in real sports-science / nutrition studies via Google Search tool (Gemini 2.5)
+    let (research_notes, used_search) = fetch_research_grounding(&client, api_key, &payload).await;
+
+    // Step 2: Synthesize & filter clean Thai plan using Gemini 3.8 Flash (20 RPD smart tier)
+    let prompt = build_plan_prompt(&payload, &research_notes);
+    let raw_text = call_gemini_with_fallback(
+        &client,
+        api_key,
+        vec![json!({ "text": prompt })],
+        false,
+    )
+    .await?;
+
+    let mut plan = parse_plan_json(&raw_text)
+        .map_err(|e| AppError::Internal(format!("Invalid plan JSON from Gemini: {e}")))?;
+
+    plan.grounded_with_search = used_search;
+    if plan.model_used.trim().is_empty() {
+        plan.model_used = "Gemini 3.8 Flash".to_string();
+    }
+
+    // Sanitize exercise fields so they always match DB constraints
+    for (idx, ex) in plan.exercises.iter_mut().enumerate() {
+        if !matches!(
+            ex.split_key.as_str(),
+            "upper_a" | "lower_a" | "upper_b" | "lower_b"
+        ) {
+            ex.split_key = match idx % 4 {
+                0 => "upper_a",
+                1 => "lower_a",
+                2 => "upper_b",
+                _ => "lower_b",
+            }
+            .to_string();
+        }
+        if ex.metric_type != "reps" && ex.metric_type != "hold_seconds" {
+            ex.metric_type = "reps".to_string();
+        }
+        if ex.tiers.is_empty() {
+            ex.tiers = vec![ex.name_en.clone()];
+        }
+        ex.current_tier_index = ex
+            .current_tier_index
+            .clamp(0, (ex.tiers.len() as i32) - 1);
+        ex.target_sets = ex.target_sets.clamp(1, 8);
+        ex.target_min = ex.target_min.max(1);
+        ex.target_max = ex.target_max.max(ex.target_min);
+    }
+
+    Ok(Json(plan))
+}
+
+async fn fetch_research_grounding(
+    client: &reqwest::Client,
+    api_key: &str,
+    req: &RecommendPlanRequest,
+) -> (String, bool) {
+    let query = format!(
+        "Summarize peer-reviewed sports science & nutrition guidelines (ISSN, ACSM, Schoenfeld, Morton, Iraki) for: goal={}, training_location={}, sex={}, weight={}kg, height={}cm, days_per_week={}. Include exact protein g/kg range, caloric surplus range, weekly hypertrophy sets per muscle group, rest intervals, and eccentric tempo findings. Keep concise.",
+        req.goal, req.location, req.sex, req.weight_kg, req.height_cm, req.days_per_week
+    );
+
+    let url = format!(
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={}",
+        api_key
+    );
+    let body = json!({
+        "contents": [{ "parts": [{ "text": query }] }],
+        "tools": [{ "google_search": {} }],
+        "generationConfig": { "temperature": 0.1 }
+    });
+
+    if let Ok(res) = client.post(&url).json(&body).send().await {
+        if res.status().is_success() {
+            if let Ok(parsed) = res.json::<GeminiResponse>().await {
+                if let Some(txt) = parsed
+                    .candidates
+                    .and_then(|c| c.into_iter().next())
+                    .and_then(|c| c.content)
+                    .and_then(|c| c.parts)
+                    .and_then(|p| p.into_iter().next())
+                    .and_then(|p| p.text)
+                {
+                    if !txt.trim().is_empty() {
+                        return (txt, true);
+                    }
+                }
+            }
+        }
+    }
+
+    // Verified peer-reviewed fallback consensus if search quota/network is busy
+    (
+        "Verified Sports Science Consensus: \
+        1) Protein: Morton et al. (2018, Br J Sports Med) & ISSN Position Stand (Jäger et al., 2017) support 1.6-2.2 g/kg/day for maximizing lean mass accrual. \
+        2) Caloric Surplus: Iraki et al. (2019, Sports) recommend +300 to +500 kcal/day (~10-20% surplus) for lean muscle gain (~0.25-0.5 kg/week) while minimizing fat gain. \
+        3) Hypertrophy Volume & Reps: Schoenfeld et al. (2017, J Sports Sci) support 10-20 sets/muscle/week across 6-20+ reps taken close to failure (1-3 RIR). \
+        4) Rest Intervals: Schoenfeld et al. (2016) show 90-120s+ rest supports superior strength & hypertrophy vs 60s on multi-joint exercises."
+            .to_string(),
+        false,
+    )
 }
 
 pub fn build_gemini_parts(
@@ -136,6 +324,7 @@ async fn call_gemini_with_fallback(
     client: &reqwest::Client,
     api_key: &str,
     parts: Vec<serde_json::Value>,
+    prefer_lite: bool,
 ) -> Result<String, AppError> {
     let body = json!({
         "contents": [{
@@ -147,14 +336,21 @@ async fn call_gemini_with_fallback(
         }
     });
 
-    // Prefer 500-RPD Flash Lite models first for speed, reliability, and high free quota;
-    // fall back to other active Flash models discovered via /v1beta/models.
-    let mut candidates: Vec<String> = vec![
-        "gemini-3.5-flash-lite".to_string(),
-        "gemini-3.1-flash-lite".to_string(),
-        "gemini-flash-lite-latest".to_string(),
-        "gemini-flash-latest".to_string(),
-    ];
+    let mut candidates: Vec<String> = if prefer_lite {
+        vec![
+            "gemini-3.5-flash-lite".to_string(),
+            "gemini-3.1-flash-lite".to_string(),
+            "gemini-flash-lite-latest".to_string(),
+            "gemini-flash-latest".to_string(),
+        ]
+    } else {
+        vec![
+            "gemini-3.8-flash".to_string(),
+            "gemini-flash-latest".to_string(),
+            "gemini-3.6-flash".to_string(),
+            "gemini-3-flash".to_string(),
+        ]
+    };
 
     for model in &candidates {
         match try_generate_with_retry(client, api_key, model, &body).await {
@@ -164,7 +360,7 @@ async fn call_gemini_with_fallback(
         }
     }
 
-    let discovered = discover_flash_models(client, api_key).await?;
+    let discovered = discover_flash_models(client, api_key, prefer_lite).await?;
     candidates.clear();
     for m in discovered {
         if !candidates.contains(&m) {
@@ -268,6 +464,7 @@ async fn try_generate(
 async fn discover_flash_models(
     client: &reqwest::Client,
     api_key: &str,
+    prefer_lite: bool,
 ) -> Result<Vec<String>, AppError> {
     let url = format!(
         "https://generativelanguage.googleapis.com/v1beta/models?key={}",
@@ -314,11 +511,14 @@ async fn discover_flash_models(
         .map(|m| m.name)
         .collect();
 
-    // Prefer Flash Lite models (500 RPD free quota) sorted newest first, then other Flash models.
     flash_models.sort_by(|a, b| {
         let a_lite = a.to_lowercase().contains("lite");
         let b_lite = b.to_lowercase().contains("lite");
-        b_lite.cmp(&a_lite).then_with(|| b.cmp(a))
+        if prefer_lite {
+            b_lite.cmp(&a_lite).then_with(|| b.cmp(a))
+        } else {
+            a_lite.cmp(&b_lite).then_with(|| b.cmp(a))
+        }
     });
     Ok(flash_models)
 }
@@ -369,13 +569,115 @@ pub fn build_meal_prompt(
 }
 
 pub fn parse_meal_json(raw: &str) -> Result<AnalyzeMealResponse, serde_json::Error> {
-    let cleaned = raw
-        .trim()
+    let cleaned = strip_json_fence(raw);
+    serde_json::from_str::<AnalyzeMealResponse>(cleaned)
+}
+
+pub fn parse_plan_json(raw: &str) -> Result<RecommendPlanResponse, serde_json::Error> {
+    let cleaned = strip_json_fence(raw);
+    serde_json::from_str::<RecommendPlanResponse>(cleaned)
+}
+
+fn strip_json_fence(raw: &str) -> &str {
+    raw.trim()
         .trim_start_matches("```json")
         .trim_start_matches("```")
         .trim_end_matches("```")
-        .trim();
-    serde_json::from_str::<AnalyzeMealResponse>(cleaned)
+        .trim()
+}
+
+pub fn build_plan_prompt(req: &RecommendPlanRequest, research_notes: &str) -> String {
+    let days = if req.days_per_week <= 0 { 4 } else { req.days_per_week };
+    let mins = if req.minutes_per_session <= 0 { 30 } else { req.minutes_per_session };
+    let focus = if req.focus_area.trim().is_empty() {
+        "สมส่วนทั้งตัว"
+    } else {
+        req.focus_area.trim()
+    };
+    let extra = if req.extra_note.trim().is_empty() {
+        "-"
+    } else {
+        req.extra_note.trim()
+    };
+
+    format!(
+        r#"คุณคือโค้ชวิทยาศาสตร์การกีฬาและโภชนาการ (Evidence-Based Coach)
+จงออกแบบตารางฝึกและแผนโภชนาการเฉพาะบุคคล โดยยึดตามข้อมูลงานวิจัยจริงด้านล่างนี้เท่านั้น (ห้ามกุชื่องานวิจัยหรือตัวเลขลอยๆ)
+และกรองคำอธิบายให้กระชับ อ่านง่าย ใช้งานได้จริงสำหรับผู้ใช้ (ไม่ต้องใส่ URL หรือศัพท์วิชาการรกหน้าจอ)
+
+ข้อมูลผู้ใช้:
+- น้ำหนัก: {w:.1} กก. | ส่วนสูง: {h:.0} ซม. | อายุ: {age} ปี | เพศ: {sex}
+- เป้าหมาย: {goal} (bulk_muscle = เพิ่มน้ำหนัก+สร้างกล้าม, weight_gain = เน้นเพิ่มน้ำหนัก, recomp = ฟิตกระชับ+สร้างกล้าม)
+- สถานที่ & อุปกรณ์: {loc} (home_bodyweight = ที่บ้านตัวเปล่า/เป้/เตียง/ขอบประตู, home_dumbbells = ที่บ้านมีดัมเบล/บาร์โหน, gym = ยิมอุปกรณ์ครบ)
+- ความถี่: {days} วัน/สัปดาห์ | เวลาต่อครั้ง: ~{mins} นาที | จุดที่อยากเน้น: {focus}
+- โน้ตเพิ่มเติม: {extra}
+
+หลักฐานงานวิจัยที่ค้นคว้ามา:
+{research_notes}
+
+ข้อกำหนดโครงสร้างตาราง:
+- ใช้ `split_key` จาก 4 ค่านี้เท่านั้น: "upper_a", "lower_a", "upper_b", "lower_b" (ถ้าเล่น 3 วัน ให้กระจายใส่ upper_a, lower_a, upper_b; ถ้าเล่น 4-5 วัน ให้กระจายครบทั้ง 4 วัน)
+- แต่ละวันมี 3-5 ท่าที่เหมาะกับสถานที่จริง (เช่น ถ้าที่บ้านตัวเปล่า ห้ามสั่งท่าบาร์เบล/เคเบิลยิม; ถ้าที่ยิมให้ใช้ท่าบาร์เบล/ดัมเบล/เครื่องยิมที่เหมาะสม)
+- ทุกท่าต้องมี `tiers` 3 ระดับ (จากง่ายไปยาก) และตั้ง `current_tier_index` ให้เหมาะกับผู้เริ่มต้น/ระดับกลาง (0 หรือ 1)
+- `metric_type` เป็น "reps" หรือ "hold_seconds" เท่านั้น
+- `id` เป็น slug ภาษาอังกฤษตัวเล็กสั้นๆ ไม่ซ้ำกัน เช่น "bench_press", "pushups"
+
+ตอบเป็น JSON รูปแบบนี้เป๊ะๆ:
+{{
+  "model_used": "Gemini 3.8 Flash",
+  "grounded_with_search": true,
+  "coach_summary": "สรุปแผนการฝึกและการกิน 2-3 ประโยคภาษาไทยที่ชัดเจน",
+  "science_takeaways": [
+    "โปรตีน ... g/กก. ตามงานวิจัย Morton et al. / ISSN",
+    "พลังงานส่วนเกิน +... kcal/วัน เพื่อเพิ่ม ~0.3-0.5 กก./สัปดาห์ (Iraki et al.)",
+    "ปริมาณเซต ... เซต/กล้ามเนื้อ/สัปดาห์ พัก ... วิ (Schoenfeld et al.)"
+  ],
+  "nutrition_plan": {{
+    "daily_kcal": 2400,
+    "protein_g": 90,
+    "carbs_g": 330,
+    "fat_g": 67,
+    "surplus_kcal": 350,
+    "meal_advice": "คำแนะนำการกิน+เกนเนอร์สั้นๆ 1-2 ประโยค"
+  }},
+  "settings_patch": {{
+    "start_weight": {w:.1},
+    "target_weight_min": 50.0,
+    "target_weight_max": 55.0,
+    "default_rest_seconds": 90,
+    "height_cm": {h:.0},
+    "age": {age},
+    "sex": "{sex}",
+    "activity_multiplier": 1.5,
+    "bulk_surplus_kcal": 350,
+    "protein_per_kg": 1.8
+  }},
+  "exercises": [
+    {{
+      "id": "pushups",
+      "split_key": "upper_a",
+      "sort_order": 1,
+      "name_en": "Push-ups",
+      "name_th": "วิดพื้น",
+      "muscle_group": "อก, ไหล่, หลังแขน",
+      "metric_type": "reps",
+      "per_side": false,
+      "target_sets": 4,
+      "target_min": 8,
+      "target_max": 12,
+      "tiers": ["วิดพื้นวางเข่า", "วิดพื้นปกติ", "วิดพื้นสะพายเป้"],
+      "current_tier_index": 1,
+      "notes": "ลงช้า 3 วิ ดันขึ้นเต็มแรง"
+    }}
+  ]
+}}"#,
+        w = req.weight_kg,
+        h = req.height_cm,
+        age = req.age,
+        sex = req.sex,
+        goal = req.goal,
+        loc = req.location
+    )
 }
 
 #[cfg(test)]
@@ -412,5 +714,59 @@ mod tests {
         assert_eq!(with_img.len(), 2);
         assert_eq!(with_img[1]["inline_data"]["mime_type"], "image/jpeg");
         assert_eq!(with_img[1]["inline_data"]["data"], "abcd");
+    }
+
+    #[test]
+    fn parses_recommended_plan_json() {
+        let sample = r#"```json
+        {
+          "model_used": "Gemini 3.8 Flash",
+          "grounded_with_search": true,
+          "coach_summary": "แผนเพิ่มน้ำหนักและกล้ามเนื้อที่บ้าน 4 วัน",
+          "science_takeaways": ["โปรตีน 1.8 g/กก. (ISSN/Morton)"],
+          "nutrition_plan": {
+            "daily_kcal": 2400,
+            "protein_g": 81,
+            "carbs_g": 340,
+            "fat_g": 67,
+            "surplus_kcal": 350,
+            "meal_advice": "กินข้าว 3 มื้อ + เกนเนอร์หลังเล่น"
+          },
+          "settings_patch": {
+            "start_weight": 45.0,
+            "target_weight_min": 50.0,
+            "target_weight_max": 55.0,
+            "default_rest_seconds": 90,
+            "height_cm": 170.0,
+            "age": 22,
+            "sex": "male",
+            "activity_multiplier": 1.5,
+            "bulk_surplus_kcal": 350,
+            "protein_per_kg": 1.8
+          },
+          "exercises": [
+            {
+              "id": "pushups",
+              "split_key": "upper_a",
+              "sort_order": 1,
+              "name_en": "Push-ups",
+              "name_th": "วิดพื้น",
+              "muscle_group": "อก",
+              "metric_type": "reps",
+              "per_side": false,
+              "target_sets": 4,
+              "target_min": 8,
+              "target_max": 12,
+              "tiers": ["วางเข่า", "ปกติ", "สะพายเป้"],
+              "current_tier_index": 1,
+              "notes": "ลงช้า 3 วิ"
+            }
+          ]
+        }
+        ```"#;
+
+        let plan = parse_plan_json(sample).expect("parse plan json");
+        assert_eq!(plan.nutrition_plan.daily_kcal, 2400);
+        assert_eq!(plan.exercises.len(), 1);
     }
 }

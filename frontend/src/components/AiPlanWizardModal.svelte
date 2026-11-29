@@ -1,0 +1,394 @@
+<script lang="ts">
+  import { Check, Loader2, ShieldCheck, Sparkles, X } from 'lucide-svelte';
+  import {
+    recommendPlanWithAi,
+    type RecommendPlanRequest,
+    type RecommendPlanResponse
+  } from '../lib/api';
+  import { vibrate } from '../lib/audio';
+  import { SPLIT_META } from '../lib/date';
+  import { appState, applyAiPlan } from '../lib/store';
+  import type { SplitKey } from '../lib/types';
+
+  interface Props {
+    open: boolean;
+    onclose: () => void;
+    onapplied?: () => void;
+  }
+
+  let { open, onclose, onapplied }: Props = $props();
+
+  const latestWeight = $derived(
+    $appState.weight_logs[$appState.weight_logs.length - 1]?.weight_kg ??
+      $appState.settings.start_weight
+  );
+
+  // Interactive Questionnaire State
+  let weightKg = $state(45);
+  let heightCm = $state(170);
+  let age = $state(22);
+  let sex = $state<'male' | 'female'>('male');
+  let goal = $state<RecommendPlanRequest['goal']>('bulk_muscle');
+  let location = $state<RecommendPlanRequest['location']>('home_bodyweight');
+  let daysPerWeek = $state(4);
+  let minutesPerSession = $state(30);
+  let focusArea = $state('สมส่วนทั้งตัว');
+  let extraNote = $state('');
+
+  let loading = $state(false);
+  let errorMsg = $state('');
+  let result = $state<RecommendPlanResponse | null>(null);
+
+  $effect(() => {
+    if (open) {
+      weightKg = latestWeight;
+      heightCm = $appState.settings.height_cm ?? 170;
+      age = $appState.settings.age ?? 22;
+      sex = $appState.settings.sex ?? 'male';
+      errorMsg = '';
+    }
+  });
+
+  async function handleGeneratePlan() {
+    if (loading) return;
+    loading = true;
+    errorMsg = '';
+    result = null;
+    try {
+      const plan = await recommendPlanWithAi($appState, {
+        weight_kg: Number(weightKg),
+        height_cm: Number(heightCm),
+        age: Number(age),
+        sex,
+        goal,
+        location,
+        days_per_week: daysPerWeek,
+        minutes_per_session: minutesPerSession,
+        focus_area: focusArea,
+        extra_note: extraNote.trim()
+      });
+      result = plan;
+      vibrate(35);
+    } catch (err) {
+      errorMsg = err instanceof Error ? err.message : 'ไม่สามารถสร้างตารางได้';
+    } finally {
+      loading = false;
+    }
+  }
+
+  function handleApplyPlan() {
+    if (!result) return;
+    applyAiPlan(result.settings_patch, result.exercises);
+    vibrate([40, 60, 40]);
+    onapplied?.();
+    onclose();
+  }
+
+  const groupedPreview = $derived.by(() => {
+    if (!result) return [];
+    const order: Array<Exclude<SplitKey, 'rest'>> = ['upper_a', 'lower_a', 'upper_b', 'lower_b'];
+    return order
+      .map((k) => ({
+        key: k,
+        title: SPLIT_META[k].title,
+        items: result!.exercises.filter((e) => e.split_key === k)
+      }))
+      .filter((g) => g.items.length > 0);
+  });
+</script>
+
+{#if open}
+  <div class="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-2 backdrop-blur-sm sm:items-center">
+    <div class="flex max-h-[90dvh] w-full max-w-md flex-col rounded-2xl border border-zinc-800 bg-zinc-900 shadow-2xl">
+      <!-- Header -->
+      <div class="flex items-center justify-between border-b border-zinc-800 p-4">
+        <div class="flex items-center gap-2">
+          <div class="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-400">
+            <Sparkles class="h-4 w-4" />
+          </div>
+          <div>
+            <h2 class="text-sm font-bold text-white">AI Coach จัดตารางฝึก & โภชนาการ</h2>
+            <p class="text-[11px] text-zinc-400">Gemini 3.8 Flash + กรองจากงานวิจัยจริง</p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onclick={onclose}
+          class="rounded-xl bg-zinc-800 p-1.5 text-zinc-400 hover:text-white"
+        >
+          <X class="h-5 w-5" />
+        </button>
+      </div>
+
+      <!-- Scrollable Body -->
+      <div class="flex-1 space-y-4 overflow-y-auto p-4 text-xs">
+        {#if !result}
+          <!-- Body Stats -->
+          <div class="grid grid-cols-4 gap-2">
+            <label class="space-y-1">
+              <span class="text-[11px] text-zinc-400">นน. (กก.)</span>
+              <input
+                type="number"
+                step="0.5"
+                bind:value={weightKg}
+                class="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-2.5 py-2 text-sm font-bold text-white"
+              />
+            </label>
+            <label class="space-y-1">
+              <span class="text-[11px] text-zinc-400">สูง (ซม.)</span>
+              <input
+                type="number"
+                bind:value={heightCm}
+                class="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-2.5 py-2 text-sm font-bold text-white"
+              />
+            </label>
+            <label class="space-y-1">
+              <span class="text-[11px] text-zinc-400">อายุ</span>
+              <input
+                type="number"
+                bind:value={age}
+                class="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-2.5 py-2 text-sm font-bold text-white"
+              />
+            </label>
+            <label class="space-y-1">
+              <span class="text-[11px] text-zinc-400">เพศ</span>
+              <select
+                bind:value={sex}
+                class="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-2 py-2 text-sm font-bold text-white"
+              >
+                <option value="male">ชาย</option>
+                <option value="female">หญิง</option>
+              </select>
+            </label>
+          </div>
+
+          <!-- Goal -->
+          <div>
+            <div class="mb-1.5 font-semibold text-zinc-300">1. เป้าหมายหลักของคุณ</div>
+            <div class="grid grid-cols-3 gap-1.5">
+              {#each [
+                { id: 'bulk_muscle', label: 'เพิ่มน้ำหนัก + เพิ่มกล้าม' },
+                { id: 'weight_gain', label: 'เน้นเพิ่มน้ำหนักตัว' },
+                { id: 'recomp', label: 'ฟิตกระชับ + เพิ่มแรง' }
+              ] as opt (opt.id)}
+                <button
+                  type="button"
+                  onclick={() => (goal = opt.id as RecommendPlanRequest['goal'])}
+                  class="rounded-xl border px-2 py-2.5 text-center font-semibold transition {goal === opt.id
+                    ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                    : 'border-zinc-800 bg-zinc-950 text-zinc-400'}"
+                >
+                  {opt.label}
+                </button>
+              {/each}
+            </div>
+          </div>
+
+          <!-- Location -->
+          <div>
+            <div class="mb-1.5 font-semibold text-zinc-300">2. สถานที่ & อุปกรณ์ที่มี</div>
+            <div class="grid grid-cols-3 gap-1.5">
+              {#each [
+                { id: 'home_bodyweight', label: 'ที่บ้าน (ตัวเปล่า/เป้)' },
+                { id: 'home_dumbbells', label: 'ที่บ้าน + ดัมเบล/บาร์' },
+                { id: 'gym', label: 'เล่นที่ยิม (อุปกรณ์ครบ)' }
+              ] as opt (opt.id)}
+                <button
+                  type="button"
+                  onclick={() => (location = opt.id as RecommendPlanRequest['location'])}
+                  class="rounded-xl border px-2 py-2.5 text-center font-semibold transition {location === opt.id
+                    ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200'
+                    : 'border-zinc-800 bg-zinc-950 text-zinc-400'}"
+                >
+                  {opt.label}
+                </button>
+              {/each}
+            </div>
+          </div>
+
+          <!-- Frequency & Duration -->
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <div class="mb-1.5 font-semibold text-zinc-300">3. วัน/สัปดาห์</div>
+              <div class="grid grid-cols-3 gap-1">
+                {#each [3, 4, 5] as d}
+                  <button
+                    type="button"
+                    onclick={() => (daysPerWeek = d)}
+                    class="rounded-xl border py-2 font-bold {daysPerWeek === d
+                      ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                      : 'border-zinc-800 bg-zinc-950 text-zinc-400'}"
+                  >
+                    {d} วัน
+                  </button>
+                {/each}
+              </div>
+            </div>
+            <div>
+              <div class="mb-1.5 font-semibold text-zinc-300">4. เวลาต่อครั้ง</div>
+              <div class="grid grid-cols-3 gap-1">
+                {#each [25, 45, 60] as m}
+                  <button
+                    type="button"
+                    onclick={() => (minutesPerSession = m)}
+                    class="rounded-xl border py-2 font-bold {minutesPerSession === m
+                      ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                      : 'border-zinc-800 bg-zinc-950 text-zinc-400'}"
+                  >
+                    {m} น.
+                  </button>
+                {/each}
+              </div>
+            </div>
+          </div>
+
+          <!-- Focus Area -->
+          <div>
+            <div class="mb-1.5 font-semibold text-zinc-300">5. จุดที่อยากเน้นเป็นพิเศษ</div>
+            <div class="flex flex-wrap gap-1.5">
+              {#each ['สมส่วนทั้งตัว', 'อก & ไหล่', 'แขนใหญ่ขึ้น', 'หลังกว้าง', 'ขา & ก้น'] as area}
+                <button
+                  type="button"
+                  onclick={() => (focusArea = area)}
+                  class="rounded-xl border px-3 py-1.5 font-semibold {focusArea === area
+                    ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                    : 'border-zinc-800 bg-zinc-950 text-zinc-400'}"
+                >
+                  {area}
+                </button>
+              {/each}
+            </div>
+          </div>
+
+          <!-- Optional note -->
+          <input
+            type="text"
+            bind:value={extraNote}
+            placeholder="โน้ตเพิ่มเติม (ถ้ามี) เช่น มีเกนเนอร์ BAAM, ปวดข้อมือซ้าย..."
+            class="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-xs text-white placeholder:text-zinc-500"
+          />
+
+          {#if errorMsg}
+            <p class="rounded-xl bg-rose-500/15 px-3 py-2 text-rose-300">{errorMsg}</p>
+          {/if}
+        {:else}
+          <!-- Distilled Research-Grounded Result -->
+          <div class="space-y-3">
+            <div class="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3">
+              <div class="flex items-center justify-between text-[11px] font-semibold text-emerald-300">
+                <span class="flex items-center gap-1">
+                  <ShieldCheck class="h-3.5 w-3.5" />
+                  กรองจากงานวิจัยจริง ({result.model_used})
+                </span>
+                {#if result.grounded_with_search}
+                  <span class="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px]">
+                    Search Grounded
+                  </span>
+                {/if}
+              </div>
+              <p class="mt-1.5 text-xs leading-relaxed text-zinc-100">{result.coach_summary}</p>
+            </div>
+
+            <!-- Nutrition Target Card -->
+            <div class="rounded-xl border border-zinc-800 bg-zinc-950 p-3">
+              <div class="font-bold text-cyan-300">เป้าหมายสารอาหารที่แนะนำ</div>
+              <div class="mt-2 grid grid-cols-4 gap-1.5 text-center">
+                <div class="rounded-lg bg-zinc-900 p-2">
+                  <div class="text-[10px] text-zinc-400">แคลอรี่</div>
+                  <div class="font-black text-white">{result.nutrition_plan.daily_kcal}</div>
+                </div>
+                <div class="rounded-lg bg-zinc-900 p-2">
+                  <div class="text-[10px] text-zinc-400">โปรตีน</div>
+                  <div class="font-black text-cyan-300">{result.nutrition_plan.protein_g}g</div>
+                </div>
+                <div class="rounded-lg bg-zinc-900 p-2">
+                  <div class="text-[10px] text-zinc-400">คาร์บ</div>
+                  <div class="font-black text-zinc-200">{result.nutrition_plan.carbs_g}g</div>
+                </div>
+                <div class="rounded-lg bg-zinc-900 p-2">
+                  <div class="text-[10px] text-zinc-400">ไขมัน</div>
+                  <div class="font-black text-zinc-200">{result.nutrition_plan.fat_g}g</div>
+                </div>
+              </div>
+              <p class="mt-2 text-[11px] text-zinc-300">{result.nutrition_plan.meal_advice}</p>
+            </div>
+
+            <!-- Filtered Science Takeaways -->
+            {#if result.science_takeaways?.length > 0}
+              <div class="rounded-xl border border-zinc-800 bg-zinc-950/70 p-3">
+                <div class="font-bold text-amber-300">เหตุผลเชิงวิทยาศาสตร์ที่กรองมาแล้ว</div>
+                <ul class="mt-1.5 space-y-1 text-[11px] text-zinc-300">
+                  {#each result.science_takeaways as point}
+                    <li>• {point}</li>
+                  {/each}
+                </ul>
+              </div>
+            {/if}
+
+            <!-- Exercises Preview -->
+            <div class="space-y-2">
+              <div class="font-bold text-white">ตารางฝึกที่จะแอดให้ ({result.exercises.length} ท่า)</div>
+              {#each groupedPreview as grp (grp.key)}
+                <div class="rounded-xl border border-zinc-800 bg-zinc-950 p-2.5">
+                  <div class="mb-1.5 font-bold text-emerald-400">{grp.title}</div>
+                  <div class="space-y-1">
+                    {#each grp.items as ex (ex.id)}
+                      <div class="flex items-center justify-between text-[11px]">
+                        <span class="text-zinc-200">
+                          {ex.name_en} <span class="text-zinc-500">({ex.name_th})</span>
+                        </span>
+                        <span class="font-mono text-zinc-400">
+                          {ex.target_sets}×{ex.target_min === ex.target_max
+                            ? ex.target_max
+                            : `${ex.target_min}-${ex.target_max}`}
+                        </span>
+                      </div>
+                    {/each}
+                  </div>
+                </div>
+              {/each}
+            </div>
+          </div>
+        {/if}
+      </div>
+
+      <!-- Footer Actions -->
+      <div class="border-t border-zinc-800 p-3">
+        {#if !result}
+          <button
+            type="button"
+            disabled={loading}
+            onclick={handleGeneratePlan}
+            class="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 py-3 text-xs font-bold text-zinc-950 disabled:opacity-60 active:scale-95"
+          >
+            {#if loading}
+              <Loader2 class="h-4 w-4 animate-spin" />
+              กำลังค้นคว้างานวิจัย & จัดตารางด้วย Gemini 3.8...
+            {:else}
+              <Sparkles class="h-4 w-4" />
+              ให้ AI แนะนำ & จัดตารางเลย (Gemini 3.8)
+            {/if}
+          </button>
+        {:else}
+          <div class="flex gap-2">
+            <button
+              type="button"
+              onclick={() => (result = null)}
+              class="rounded-xl bg-zinc-800 px-4 py-3 text-xs font-semibold text-zinc-300"
+            >
+              ถามใหม่
+            </button>
+            <button
+              type="button"
+              onclick={handleApplyPlan}
+              class="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-500 py-3 text-xs font-bold text-zinc-950 active:scale-95"
+            >
+              <Check class="h-4 w-4 stroke-[3]" />
+              แอดตาราง & เป้าหมายนี้เข้าแอปเลย
+            </button>
+          </div>
+        {/if}
+      </div>
+    </div>
+  </div>
+{/if}

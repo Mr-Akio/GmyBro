@@ -80,6 +80,7 @@ async fn main() {
             "/api/ai/analyze-meal",
             post(routes::ai::analyze_meal).layer(DefaultBodyLimit::max(6 * 1024 * 1024)),
         )
+        .route("/api/ai/recommend-plan", post(routes::ai::recommend_plan))
         .route("/api/sync", post(routes::sync::sync_all))
         .layer(TraceLayer::new_for_http())
         .layer(cors)

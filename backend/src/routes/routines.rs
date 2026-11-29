@@ -88,7 +88,7 @@ pub async fn get_routines(
         .await?;
 
     let rows = sqlx::query_as::<_, ExerciseRow>(
-        "SELECT * FROM exercises ORDER BY split_key ASC, sort_order ASC",
+        "SELECT * FROM exercises WHERE active = TRUE ORDER BY split_key ASC, sort_order ASC",
     )
     .fetch_all(&state.pool)
     .await?;
@@ -156,9 +156,9 @@ pub async fn update_routines(
                 INSERT INTO exercises (
                     id, split_key, sort_order, name_en, name_th, muscle_group,
                     metric_type, per_side, target_sets, target_min, target_max,
-                    tiers, current_tier_index, notes, updated_at
+                    tiers, current_tier_index, notes, active, updated_at
                 )
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW())
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, TRUE, NOW())
                 ON CONFLICT (id) DO UPDATE SET
                     split_key = EXCLUDED.split_key,
                     sort_order = EXCLUDED.sort_order,
@@ -173,6 +173,7 @@ pub async fn update_routines(
                     tiers = EXCLUDED.tiers,
                     current_tier_index = EXCLUDED.current_tier_index,
                     notes = EXCLUDED.notes,
+                    active = TRUE,
                     updated_at = NOW()
                 "#,
             )
