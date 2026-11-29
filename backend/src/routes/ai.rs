@@ -117,7 +117,7 @@ pub async fn analyze_meal(
     );
 
     let parts = build_gemini_parts(&prompt, image_b64, image_mime);
-    let client = reqwest::Client::new();
+    let client = build_gemini_http_client();
     let raw_text = call_gemini_with_fallback(&client, api_key, parts, true).await?;
 
     let result = parse_meal_json(&raw_text)
@@ -215,6 +215,15 @@ pub struct RecommendedSettingsPatch {
     pub protein_per_kg: f64,
 }
 
+pub fn build_gemini_http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .http1_only()
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(75))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
+}
+
 pub async fn recommend_plan(
     _auth: AuthUser,
     State(state): State<AppState>,
@@ -224,10 +233,7 @@ pub async fn recommend_plan(
         AppError::BadRequest("ยังไม่ได้ตั้งค่า GEMINI_API_KEY บนเซิร์ฟเวอร์".to_string())
     })?;
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(45))
-        .build()
-        .unwrap_or_else(|_| reqwest::Client::new());
+    let client = build_gemini_http_client();
 
     // Step 1: Ground in real sports-science / nutrition studies via Google Search tool (Gemini 2.5)
     let (research_notes, grounded_sources, used_search) =
@@ -324,17 +330,21 @@ async fn fetch_research_grounding(
         req.goal, req.location, req.sex, req.weight_kg, req.height_cm, days_label
     );
 
-    let url = format!(
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={}",
-        api_key
-    );
+    let url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
     let body = json!({
         "contents": [{ "parts": [{ "text": query }] }],
         "tools": [{ "google_search": {} }],
         "generationConfig": { "temperature": 0.1 }
     });
 
-    if let Ok(res) = client.post(&url).json(&body).send().await {
+    if let Ok(res) = client
+        .post(url)
+        .header("x-goog-api-key", api_key)
+        .timeout(std::time::Duration::from_secs(12))
+        .json(&body)
+        .send()
+        .await
+    {
         if res.status().is_success() {
             if let Ok(parsed) = res.json::<GeminiResponse>().await {
                 if let Some(cand) = parsed.candidates.and_then(|c| c.into_iter().next()) {
@@ -517,16 +527,29 @@ async fn try_generate(
 ) -> Result<String, TryError> {
     let clean_model = model.strip_prefix("models/").unwrap_or(model);
     let url = format!(
-        "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent?key={}",
-        clean_model, api_key
+        "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent",
+        clean_model
     );
 
-    let res = client
+    let res = match client
         .post(&url)
+        .header("x-goog-api-key", api_key)
         .json(body)
         .send()
         .await
-        .map_err(|e| TryError::Other(AppError::Internal(format!("Gemini request failed: {e}"))))?;
+    {
+        Ok(r) => r,
+        Err(e) => {
+            let safe_err = e.without_url();
+            tracing::error!("Gemini request error on '{}': {:?}", clean_model, safe_err);
+            if safe_err.is_timeout() || safe_err.is_connect() || safe_err.is_request() {
+                return Err(TryError::Overloaded);
+            }
+            return Err(TryError::Other(AppError::Internal(format!(
+                "เชื่อมต่อ Gemini ไม่สำเร็จ: {safe_err}"
+            ))));
+        }
+    };
 
     let status = res.status();
     if status == reqwest::StatusCode::NOT_FOUND {
@@ -573,15 +596,16 @@ async fn discover_flash_models(
     api_key: &str,
     prefer_lite: bool,
 ) -> Result<Vec<String>, AppError> {
-    let url = format!(
-        "https://generativelanguage.googleapis.com/v1beta/models?key={}",
-        api_key
-    );
+    let url = "https://generativelanguage.googleapis.com/v1beta/models";
     let res = client
-        .get(&url)
+        .get(url)
+        .header("x-goog-api-key", api_key)
         .send()
         .await
-        .map_err(|e| AppError::Internal(format!("Failed to list Gemini models: {e}")))?;
+        .map_err(|e| {
+            let safe_err = e.without_url();
+            AppError::Internal(format!("Failed to list Gemini models: {safe_err}"))
+        })?;
 
     if !res.status().is_success() {
         let status = res.status();

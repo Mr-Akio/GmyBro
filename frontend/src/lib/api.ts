@@ -220,10 +220,13 @@ ${sourceDesc}
   let res: Response | null = null;
   for (const model of localCandidates) {
     res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(localKey)}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': localKey
+        },
         body: JSON.stringify({
           contents: [{ parts }],
           generationConfig: {
@@ -312,7 +315,7 @@ export async function recommendPlanWithAi(
   // Preferred path: Rust backend (Search Grounding via 2.5 + Synthesis via Gemini 3.8 Flash)
   if (base && state.sync.token) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 70000);
+    const timer = setTimeout(() => controller.abort(), 95000);
     try {
       const res = await fetch(`${base}/api/ai/recommend-plan`, {
         method: 'POST',
@@ -361,10 +364,13 @@ export async function recommendPlanWithAi(
   let res: Response | null = null;
   for (const model of candidates) {
     res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(localKey)}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': localKey
+        },
         body: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }],
           generationConfig: { temperature: 0.2, responseMimeType: 'application/json' }
