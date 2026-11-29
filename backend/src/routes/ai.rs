@@ -141,6 +141,8 @@ pub struct RecommendPlanRequest {
     #[serde(default)]
     pub focus_area: String,
     #[serde(default)]
+    pub protein_sources: Vec<String>,
+    #[serde(default)]
     pub extra_note: String,
 }
 
@@ -195,6 +197,8 @@ pub struct NutritionRecommendation {
     pub fat_g: i32,
     pub surplus_kcal: i32,
     pub meal_advice: String,
+    #[serde(default)]
+    pub protein_list: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -714,6 +718,11 @@ pub fn build_plan_prompt(
     } else {
         req.extra_note.trim()
     };
+    let proteins = if req.protein_sources.is_empty() {
+        "ไม่ได้ระบุ (แนะนำอาหารไทยที่หาง่ายทั่วไป)".to_string()
+    } else {
+        req.protein_sources.join(", ")
+    };
     let sources_text = if grounded_sources.is_empty() {
         "-".to_string()
     } else {
@@ -735,6 +744,7 @@ pub fn build_plan_prompt(
 - เป้าหมาย: {goal} (bulk_muscle = เพิ่มน้ำหนัก+สร้างกล้าม, weight_gain = เน้นเพิ่มน้ำหนัก, recomp = ฟิตกระชับ+สร้างกล้าม)
 - สถานที่ & อุปกรณ์: {loc} (home_bodyweight = ที่บ้านตัวเปล่า/เป้/เตียง/ขอบประตู, home_dumbbells = ที่บ้านมีดัมเบล/บาร์โหน, gym = ยิมอุปกรณ์ครบ)
 - ความถี่: {days_pref} | เวลา: {mins} | จุดที่อยากเน้น: {focus}
+- แหล่งโปรตีนที่ผู้ใช้กิน/มีอยู่: {proteins}
 - โน้ตเพิ่มเติม: {extra}
 
 หลักฐานงานวิจัยที่ค้นคว้ามา:
@@ -772,7 +782,11 @@ pub fn build_plan_prompt(
     "carbs_g": 330,
     "fat_g": 67,
     "surplus_kcal": 350,
-    "meal_advice": "คำแนะนำการกิน+เกนเนอร์สั้นๆ 1-2 ประโยค"
+    "meal_advice": "คำแนะนำการกิน+เกนเนอร์สั้นๆ 1-2 ประโยค",
+    "protein_list": [
+      "ตัวอย่างสัดส่วนจากแหล่งโปรตีนที่เลือก เช่น อกไก่ 150g (~35g โปรตีน)",
+      "ไข่ต้ม 2 ฟอง (~12g โปรตีน)"
+    ]
   }},
   "settings_patch": {{
     "start_weight": {w:.1},

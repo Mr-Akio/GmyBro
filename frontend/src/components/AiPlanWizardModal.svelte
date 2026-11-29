@@ -31,7 +31,31 @@
   let daysPerWeek = $state(0);
   let minutesPerSession = $state(0);
   let focusArea = $state('สมส่วนทั้งตัว');
+  let proteinSources = $state<string[]>([
+    'ข้าว+อกไก่/หมู',
+    'ไข่ต้ม / ไข่ไก่',
+    'เกนเนอร์ (BAAM MASS)',
+    'นม / นมถั่วเหลือง'
+  ]);
   let extraNote = $state('');
+
+  const PROTEIN_OPTIONS = [
+    'ข้าว+อกไก่/หมู',
+    'ไข่ต้ม / ไข่ไก่',
+    'เกนเนอร์ (BAAM MASS)',
+    'เวย์โปรตีน (Whey)',
+    'นม / นมถั่วเหลือง',
+    'ปลา / ทูน่า',
+    'เต้าหู้ / ถั่ว (พืช)'
+  ];
+
+  function toggleProteinSource(source: string) {
+    if (proteinSources.includes(source)) {
+      proteinSources = proteinSources.filter((s) => s !== source);
+    } else {
+      proteinSources = [...proteinSources, source];
+    }
+  }
 
   let loading = $state(false);
   let errorMsg = $state('');
@@ -63,6 +87,7 @@
         days_per_week: daysPerWeek,
         minutes_per_session: minutesPerSession,
         focus_area: focusArea,
+        protein_sources: proteinSources,
         extra_note: extraNote.trim()
       });
       result = plan;
@@ -277,6 +302,27 @@
             </div>
           </div>
 
+          <!-- Protein Sources (Multi-select) -->
+          <div>
+            <div class="mb-1.5 font-semibold text-zinc-300">
+              6. แหล่งโปรตีน / อาหารเสริมที่กิน (เลือกได้หลายข้อ)
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              {#each PROTEIN_OPTIONS as srcOpt}
+                {@const active = proteinSources.includes(srcOpt)}
+                <button
+                  type="button"
+                  onclick={() => toggleProteinSource(srcOpt)}
+                  class="rounded-xl border px-3 py-1.5 font-semibold transition {active
+                    ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200'
+                    : 'border-zinc-800 bg-zinc-950 text-zinc-400'}"
+                >
+                  {active ? '✓ ' : ''}{srcOpt}
+                </button>
+              {/each}
+            </div>
+          </div>
+
           <!-- Optional note -->
           <input
             type="text"
@@ -328,6 +374,13 @@
                 </div>
               </div>
               <p class="mt-2 text-[11px] text-zinc-300">{result.nutrition_plan.meal_advice}</p>
+              {#if result.nutrition_plan.protein_list && result.nutrition_plan.protein_list.length > 0}
+                <ul class="mt-2 space-y-1 border-t border-zinc-800 pt-2 text-[11px] text-cyan-200">
+                  {#each result.nutrition_plan.protein_list as pItem}
+                    <li>• {pItem}</li>
+                  {/each}
+                </ul>
+              {/if}
             </div>
 
             <!-- Filtered Science Takeaways -->
