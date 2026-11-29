@@ -5,6 +5,7 @@ import type {
   GmyBroState,
   NutritionChecklistItem,
   NutritionLog,
+  ProgramSplit,
   WeightLog,
   WorkoutLog
 } from './types';
@@ -274,11 +275,19 @@ export interface RecommendPlanRequest {
   extra_note: string;
 }
 
+export interface ResearchReference {
+  citation: string;
+  finding: string;
+  url?: string | null;
+}
+
 export interface RecommendPlanResponse {
   model_used: string;
   grounded_with_search: boolean;
+  program_name: string;
   coach_summary: string;
   science_takeaways: string[];
+  references: ResearchReference[];
   nutrition_plan: {
     daily_kcal: number;
     protein_g: number;
@@ -288,6 +297,7 @@ export interface RecommendPlanResponse {
     meal_advice: string;
   };
   settings_patch: AppSettings;
+  splits: ProgramSplit[];
   exercises: Exercise[];
 }
 
@@ -329,12 +339,18 @@ export async function recommendPlanWithAi(
     throw new Error('กรุณาเชื่อมต่อ Rust API หรือใส่ Gemini API Key ในปุ่ม Cloud มุมขวาบนก่อนครับ');
   }
 
+  const daysPref =
+    req.days_per_week <= 0
+      ? 'ให้ AI เลือกจำนวนวันและรูปแบบโปรแกรมที่เหมาะสมที่สุดตามงานวิจัยเอง'
+      : `${req.days_per_week} วัน/สัปดาห์ (AI ออกแบบรูปแบบ Split ที่ดีที่สุดเอง)`;
+
   const prompt = `คุณคือโค้ชวิทยาศาสตร์การกีฬาและโภชนาการ (Evidence-Based Coach)
-จงออกแบบตารางฝึกและแผนโภชนาการเฉพาะบุคคลโดยอ้างอิงเฉพาะงานวิจัยจริงที่เป็นที่ยอมรับ (ISSN Position Stand, ACSM, Morton et al. 2018, Schoenfeld et al. 2017, Iraki et al. 2019) และกรองคำตอบให้สั้น กระชับ เข้าใจง่ายสำหรับผู้ใช้
-ข้อมูล: น้ำหนัก ${req.weight_kg} กก., สูง ${req.height_cm} ซม., อายุ ${req.age}, เพศ ${req.sex}, เป้าหมาย ${req.goal}, สถานที่ ${req.location}, ${req.days_per_week} วัน/สัปดาห์, ${req.minutes_per_session} นาที/ครั้ง, เน้น ${req.focus_area}, โน้ต ${req.extra_note || '-'}
-ใช้ split_key จาก "upper_a", "lower_a", "upper_b", "lower_b" เท่านั้น และแต่ละท่ามี tiers 3 ระดับ
+จงคิดค้นและออกแบบโปรแกรมการฝึก + แผนโภชนาการเฉพาะบุคคลเองอย่างอิสระ (ไม่ต้องฟิกรูปแบบตารางล่วงหน้า)
+โดยต้องอ้างอิงเฉพาะงานวิจัยจริงที่เป็นที่ยอมรับ (ISSN Position Stand, ACSM, Morton et al. 2018, Schoenfeld et al. 2017, Iraki et al. 2019) และกรองคำตอบให้กระชับ เข้าใจง่ายสำหรับผู้ใช้
+ข้อมูล: น้ำหนัก ${req.weight_kg} กก., สูง ${req.height_cm} ซม., อายุ ${req.age}, เพศ ${req.sex}, เป้าหมาย ${req.goal}, สถานที่ ${req.location}, ความถี่: ${daysPref}, ${req.minutes_per_session} นาที/ครั้ง, เน้น ${req.focus_area}, โน้ต ${req.extra_note || '-'}
+ออกแบบ splits และ exercises เองได้อย่างอิสระ (ห้ามใช้ split_key = "rest") โดยแต่ละท่ามี tiers 3 ระดับ
 ตอบเป็น JSON รูปแบบ:
-{"model_used":"Gemini 3.8 Flash","grounded_with_search":false,"coach_summary":"...","science_takeaways":["..."],"nutrition_plan":{"daily_kcal":2400,"protein_g":90,"carbs_g":330,"fat_g":67,"surplus_kcal":350,"meal_advice":"..."},"settings_patch":{"start_weight":${req.weight_kg},"target_weight_min":50,"target_weight_max":55,"default_rest_seconds":90,"height_cm":${req.height_cm},"age":${req.age},"sex":"${req.sex}","activity_multiplier":1.5,"bulk_surplus_kcal":350,"protein_per_kg":1.8},"exercises":[{"id":"pushups","split_key":"upper_a","sort_order":1,"name_en":"Push-ups","name_th":"วิดพื้น","muscle_group":"อก","metric_type":"reps","per_side":false,"target_sets":4,"target_min":8,"target_max":12,"tiers":["วางเข่า","ปกติ","สะพายเป้"],"current_tier_index":1,"notes":"ลงช้า 3 วิ"}]}`;
+{"model_used":"Gemini 3.8 Flash","grounded_with_search":false,"program_name":"ชื่อโปรแกรม","coach_summary":"...","science_takeaways":["..."],"references":[{"citation":"Morton et al. (2018), Br J Sports Med","finding":"...","url":"https://pubmed.ncbi.nlm.nih.gov/28698222/"}],"nutrition_plan":{"daily_kcal":2400,"protein_g":90,"carbs_g":330,"fat_g":67,"surplus_kcal":350,"meal_advice":"..."},"settings_patch":{"start_weight":${req.weight_kg},"target_weight_min":50,"target_weight_max":55,"default_rest_seconds":90,"height_cm":${req.height_cm},"age":${req.age},"sex":"${req.sex}","activity_multiplier":1.5,"bulk_surplus_kcal":350,"protein_per_kg":1.8},"splits":[{"key":"full_a","title":"Full Body A","subtitle":"ทั้งตัว","badge":"จันทร์","duration":"~35 นาที","weekdays":[1]}],"exercises":[{"id":"pushups","split_key":"full_a","sort_order":1,"name_en":"Push-ups","name_th":"วิดพื้น","muscle_group":"อก","metric_type":"reps","per_side":false,"target_sets":4,"target_min":8,"target_max":12,"tiers":["วางเข่า","ปกติ","สะพายเป้"],"current_tier_index":1,"notes":"ลงช้า 3 วิ"}]}`;
 
   const candidates = ['gemini-3.8-flash', 'gemini-flash-latest', 'gemini-3.6-flash'];
   let res: Response | null = null;

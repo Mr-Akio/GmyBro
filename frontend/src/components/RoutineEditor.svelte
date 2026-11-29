@@ -1,10 +1,19 @@
 <script lang="ts">
   import { ArrowDown, ArrowUp, Plus, Save, Sliders, Trash2 } from 'lucide-svelte';
-  import { SPLIT_META } from '../lib/date';
+  import { getActiveSplits, getSplitMeta } from '../lib/date';
   import { appState, deleteExercise, updateExercise, updateSettings } from '../lib/store';
   import type { Exercise, SplitKey } from '../lib/types';
 
-  let selectedSplit = $state<Exclude<SplitKey, 'rest'>>('upper_a');
+  const programSplits = $derived(getActiveSplits($appState.settings.program_splits));
+  let selectedSplit = $state<SplitKey>(
+    getActiveSplits($appState.settings.program_splits)[0]?.key ?? 'upper_a'
+  );
+
+  $effect(() => {
+    if (!programSplits.some((s) => s.key === selectedSplit) && programSplits[0]) {
+      selectedSplit = programSplits[0].key;
+    }
+  });
 
   // Settings form
   let startWeight = $state($appState.settings.start_weight);
@@ -30,7 +39,8 @@
       sex,
       activity_multiplier: Number(activityMultiplier),
       bulk_surplus_kcal: Number(bulkSurplusKcal),
-      protein_per_kg: Number(proteinPerKg)
+      protein_per_kg: Number(proteinPerKg),
+      program_splits: programSplits
     });
     savedToast = 'บันทึกการตั้งค่าแล้ว';
     setTimeout(() => (savedToast = ''), 2000);
@@ -231,16 +241,15 @@
     </div>
 
     <div class="mt-3 flex gap-1.5 overflow-x-auto pb-1">
-      {#each ['upper_a', 'lower_a', 'upper_b', 'lower_b'] as key (key)}
-        {@const k = key as Exclude<SplitKey, 'rest'>}
+      {#each programSplits as sp (sp.key)}
         <button
           type="button"
-          onclick={() => (selectedSplit = k)}
-          class="shrink-0 rounded-xl px-3 py-1.5 text-xs font-semibold {selectedSplit === k
+          onclick={() => (selectedSplit = sp.key)}
+          class="shrink-0 rounded-xl px-3 py-1.5 text-xs font-semibold {selectedSplit === sp.key
             ? 'bg-emerald-500 text-zinc-950'
             : 'bg-zinc-800 text-zinc-400'}"
         >
-          {SPLIT_META[k].title} ({SPLIT_META[k].badge})
+          {sp.title} ({sp.badge})
         </button>
       {/each}
     </div>
@@ -393,7 +402,9 @@
 
       {#if editingId && draftEx && !exercises.some((e) => e.id === editingId)}
         <div class="rounded-xl border border-emerald-500/40 bg-zinc-950 p-3 space-y-2.5 text-xs">
-          <div class="font-bold text-emerald-400">เพิ่มท่าใหม่ลง {SPLIT_META[selectedSplit].title}</div>
+          <div class="font-bold text-emerald-400">
+            เพิ่มท่าใหม่ลง {getSplitMeta(selectedSplit, programSplits).title}
+          </div>
           <div class="grid grid-cols-2 gap-2">
             <input
               type="text"

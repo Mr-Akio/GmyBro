@@ -2,6 +2,16 @@ use chrono::{DateTime, Datelike, NaiveDate, Utc, Weekday};
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProgramSplit {
+    pub key: String,
+    pub title: String,
+    pub subtitle: String,
+    pub badge: String,
+    pub duration: String,
+    pub weekdays: Vec<i32>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
 pub struct AppSettings {
     pub id: i32,
@@ -15,6 +25,7 @@ pub struct AppSettings {
     pub activity_multiplier: f64,
     pub bulk_surplus_kcal: i32,
     pub protein_per_kg: f64,
+    pub program_splits: serde_json::Value,
     pub updated_at: DateTime<Utc>,
 }
 

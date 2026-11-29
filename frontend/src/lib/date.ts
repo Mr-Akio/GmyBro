@@ -1,4 +1,5 @@
-import type { HeatmapDay, NutritionLog, SplitKey, WorkoutLog } from './types';
+import { DEFAULT_SPLITS } from './seed';
+import type { HeatmapDay, NutritionLog, ProgramSplit, SplitKey, WorkoutLog } from './types';
 
 export function formatLocalDate(date: Date = new Date()): string {
   const y = date.getFullYear();
@@ -14,29 +15,47 @@ export function addDays(dateStr: string, days: number): string {
   return formatLocalDate(dt);
 }
 
-/**
- * Matches the 4-day home schedule:
- * Mon: upper_a, Tue: lower_a, Wed: rest, Thu: upper_b, Fri: lower_b, Sat/Sun: rest
- */
-export function splitForDate(dateStr: string): SplitKey {
+export function getActiveSplits(splits?: ProgramSplit[]): ProgramSplit[] {
+  return splits && splits.length > 0 ? splits : DEFAULT_SPLITS;
+}
+
+export function splitForDate(dateStr: string, splits?: ProgramSplit[]): SplitKey {
   const [y, m, d] = dateStr.split('-').map(Number);
   const dt = new Date(y, m - 1, d);
-  switch (dt.getDay()) {
-    case 1:
-      return 'upper_a';
-    case 2:
-      return 'lower_a';
-    case 4:
-      return 'upper_b';
-    case 5:
-      return 'lower_b';
-    default:
-      return 'rest';
+  const weekday = dt.getDay();
+  const list = getActiveSplits(splits);
+  const found = list.find((s) => Array.isArray(s.weekdays) && s.weekdays.includes(weekday));
+  return found ? found.key : 'rest';
+}
+
+export function getSplitMeta(
+  key: string,
+  splits?: ProgramSplit[]
+): { title: string; subtitle: string; badge: string; duration: string } {
+  if (key === 'rest') {
+    return SPLIT_META.rest;
   }
+  const found = getActiveSplits(splits).find((s) => s.key === key);
+  if (found) {
+    return {
+      title: found.title,
+      subtitle: found.subtitle,
+      badge: found.badge,
+      duration: found.duration
+    };
+  }
+  return (
+    SPLIT_META[key] ?? {
+      title: key,
+      subtitle: 'โปรแกรมฝึกของคุณ',
+      badge: 'ฝึก',
+      duration: '~30 นาที'
+    }
+  );
 }
 
 export const SPLIT_META: Record<
-  SplitKey,
+  string,
   { title: string; subtitle: string; badge: string; duration: string }
 > = {
   upper_a: {

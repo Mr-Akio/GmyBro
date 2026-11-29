@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Calendar, Flame, TrendingUp, Trophy } from 'lucide-svelte';
   import { calculateWeightPace } from '../lib/calculators';
-  import { buildHeatmap, SPLIT_META } from '../lib/date';
+  import { buildHeatmap, getSplitMeta } from '../lib/date';
   import { appState } from '../lib/store';
   import type { HeatmapDay } from '../lib/types';
 
@@ -288,10 +288,10 @@
     {:else}
       <div class="mt-3 space-y-2">
         {#each recentSessions as s (`${s.date}_${s.split}`)}
-          {@const meta = SPLIT_META[s.split as keyof typeof SPLIT_META]}
+          {@const meta = getSplitMeta(s.split, $appState.settings.program_splits)}
           <div class="flex items-center justify-between rounded-xl bg-zinc-950/60 px-3 py-2.5 text-xs">
             <div>
-              <span class="font-bold text-white">{meta?.title ?? s.split}</span>
+              <span class="font-bold text-white">{meta.title}</span>
               <span class="ml-2 text-zinc-400">{s.date}</span>
             </div>
             <span class="rounded-lg bg-emerald-500/15 px-2 py-0.5 font-semibold text-emerald-300">

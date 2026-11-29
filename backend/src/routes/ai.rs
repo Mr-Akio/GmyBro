@@ -2,7 +2,12 @@ use axum::{extract::State, Json};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::{auth::AuthUser, error::AppError, models::AiMealItem, AppState};
+use crate::{
+    auth::AuthUser,
+    error::AppError,
+    models::{AiMealItem, ProgramSplit},
+    AppState,
+};
 
 #[derive(Debug, Deserialize)]
 pub struct AnalyzeMealRequest {
@@ -34,8 +39,27 @@ struct GeminiResponse {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct GeminiCandidate {
     content: Option<GeminiContent>,
+    grounding_metadata: Option<GroundingMetadata>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GroundingMetadata {
+    grounding_chunks: Option<Vec<GroundingChunk>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GroundingChunk {
+    web: Option<GroundingWeb>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GroundingWeb {
+    uri: Option<String>,
+    title: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -139,13 +163,27 @@ pub struct RecommendedExercise {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResearchReference {
+    pub citation: String,
+    pub finding: String,
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RecommendPlanResponse {
     pub model_used: String,
     pub grounded_with_search: bool,
+    #[serde(default)]
+    pub program_name: String,
     pub coach_summary: String,
     pub science_takeaways: Vec<String>,
+    #[serde(default)]
+    pub references: Vec<ResearchReference>,
     pub nutrition_plan: NutritionRecommendation,
     pub settings_patch: RecommendedSettingsPatch,
+    #[serde(default)]
+    pub splits: Vec<ProgramSplit>,
     pub exercises: Vec<RecommendedExercise>,
 }
 
@@ -188,10 +226,11 @@ pub async fn recommend_plan(
         .unwrap_or_else(|_| reqwest::Client::new());
 
     // Step 1: Ground in real sports-science / nutrition studies via Google Search tool (Gemini 2.5)
-    let (research_notes, used_search) = fetch_research_grounding(&client, api_key, &payload).await;
+    let (research_notes, grounded_sources, used_search) =
+        fetch_research_grounding(&client, api_key, &payload).await;
 
     // Step 2: Synthesize & filter clean Thai plan using Gemini 3.8 Flash (20 RPD smart tier)
-    let prompt = build_plan_prompt(&payload, &research_notes);
+    let prompt = build_plan_prompt(&payload, &research_notes, &grounded_sources);
     let raw_text = call_gemini_with_fallback(
         &client,
         api_key,
@@ -208,19 +247,19 @@ pub async fn recommend_plan(
         plan.model_used = "Gemini 3.8 Flash".to_string();
     }
 
-    // Sanitize exercise fields so they always match DB constraints
+    // Sanitize exercise fields without locking into a hardcoded split structure
     for (idx, ex) in plan.exercises.iter_mut().enumerate() {
-        if !matches!(
-            ex.split_key.as_str(),
-            "upper_a" | "lower_a" | "upper_b" | "lower_b"
-        ) {
-            ex.split_key = match idx % 4 {
-                0 => "upper_a",
-                1 => "lower_a",
-                2 => "upper_b",
-                _ => "lower_b",
-            }
-            .to_string();
+        let clean_key = ex.split_key.trim().to_lowercase().replace(' ', "_");
+        ex.split_key = if clean_key.is_empty() || clean_key == "rest" {
+            plan.splits
+                .first()
+                .map(|s| s.key.clone())
+                .unwrap_or_else(|| format!("day_{}", (idx % 3) + 1))
+        } else {
+            clean_key
+        };
+        if ex.id.trim().is_empty() {
+            ex.id = format!("ex_{}_{}", ex.split_key, idx + 1);
         }
         if ex.metric_type != "reps" && ex.metric_type != "hold_seconds" {
             ex.metric_type = "reps".to_string();
@@ -236,6 +275,33 @@ pub async fn recommend_plan(
         ex.target_max = ex.target_max.max(ex.target_min);
     }
 
+    // Ensure every split referenced by exercises exists in plan.splits
+    for ex in &plan.exercises {
+        if !plan.splits.iter().any(|s| s.key == ex.split_key) {
+            plan.splits.push(ProgramSplit {
+                key: ex.split_key.clone(),
+                title: ex.split_key.replace('_', " ").to_uppercase(),
+                subtitle: ex.muscle_group.clone(),
+                badge: "ฝึก".to_string(),
+                duration: "~30 นาที".to_string(),
+                weekdays: Vec::new(),
+            });
+        }
+    }
+
+    // Keep real search URLs attached when Gemini returned references without URLs
+    if plan.references.is_empty() && !grounded_sources.is_empty() {
+        plan.references = grounded_sources
+            .into_iter()
+            .take(4)
+            .map(|(title, uri)| ResearchReference {
+                citation: title,
+                finding: "แหล่งข้อมูลอ้างอิงจากการค้นคว้างานวิจัย".to_string(),
+                url: Some(uri),
+            })
+            .collect();
+    }
+
     Ok(Json(plan))
 }
 
@@ -243,10 +309,15 @@ async fn fetch_research_grounding(
     client: &reqwest::Client,
     api_key: &str,
     req: &RecommendPlanRequest,
-) -> (String, bool) {
+) -> (String, Vec<(String, String)>, bool) {
+    let days_label = if req.days_per_week <= 0 {
+        "optimal frequency decided by evidence".to_string()
+    } else {
+        format!("{} days/week", req.days_per_week)
+    };
     let query = format!(
-        "Summarize peer-reviewed sports science & nutrition guidelines (ISSN, ACSM, Schoenfeld, Morton, Iraki) for: goal={}, training_location={}, sex={}, weight={}kg, height={}cm, days_per_week={}. Include exact protein g/kg range, caloric surplus range, weekly hypertrophy sets per muscle group, rest intervals, and eccentric tempo findings. Keep concise.",
-        req.goal, req.location, req.sex, req.weight_kg, req.height_cm, req.days_per_week
+        "Search peer-reviewed sports science & nutrition studies (PubMed, ISSN Position Stand, ACSM, Schoenfeld, Morton, Iraki, Helms) for: goal={}, training_location={}, sex={}, weight={}kg, height={}cm, schedule={}. Return exact findings with real study authors/years on: optimal split/frequency, weekly hypertrophy sets per muscle group, rep ranges, rest intervals, caloric surplus, and protein g/kg.",
+        req.goal, req.location, req.sex, req.weight_kg, req.height_cm, days_label
     );
 
     let url = format!(
@@ -262,16 +333,30 @@ async fn fetch_research_grounding(
     if let Ok(res) = client.post(&url).json(&body).send().await {
         if res.status().is_success() {
             if let Ok(parsed) = res.json::<GeminiResponse>().await {
-                if let Some(txt) = parsed
-                    .candidates
-                    .and_then(|c| c.into_iter().next())
-                    .and_then(|c| c.content)
-                    .and_then(|c| c.parts)
-                    .and_then(|p| p.into_iter().next())
-                    .and_then(|p| p.text)
-                {
+                if let Some(cand) = parsed.candidates.and_then(|c| c.into_iter().next()) {
+                    let sources: Vec<(String, String)> = cand
+                        .grounding_metadata
+                        .and_then(|m| m.grounding_chunks)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter_map(|chunk| chunk.web)
+                        .filter_map(|w| match (w.title, w.uri) {
+                            (Some(t), Some(u)) if !t.trim().is_empty() && !u.trim().is_empty() => {
+                                Some((t, u))
+                            }
+                            _ => None,
+                        })
+                        .collect();
+
+                    let txt = cand
+                        .content
+                        .and_then(|c| c.parts)
+                        .and_then(|p| p.into_iter().next())
+                        .and_then(|p| p.text)
+                        .unwrap_or_default();
+
                     if !txt.trim().is_empty() {
-                        return (txt, true);
+                        return (txt, sources, true);
                     }
                 }
             }
@@ -280,12 +365,30 @@ async fn fetch_research_grounding(
 
     // Verified peer-reviewed fallback consensus if search quota/network is busy
     (
-        "Verified Sports Science Consensus: \
-        1) Protein: Morton et al. (2018, Br J Sports Med) & ISSN Position Stand (Jäger et al., 2017) support 1.6-2.2 g/kg/day for maximizing lean mass accrual. \
-        2) Caloric Surplus: Iraki et al. (2019, Sports) recommend +300 to +500 kcal/day (~10-20% surplus) for lean muscle gain (~0.25-0.5 kg/week) while minimizing fat gain. \
-        3) Hypertrophy Volume & Reps: Schoenfeld et al. (2017, J Sports Sci) support 10-20 sets/muscle/week across 6-20+ reps taken close to failure (1-3 RIR). \
-        4) Rest Intervals: Schoenfeld et al. (2016) show 90-120s+ rest supports superior strength & hypertrophy vs 60s on multi-joint exercises."
+        "Verified Peer-Reviewed Sports Science Studies: \
+        1) Protein: Morton et al. (2018, Br J Sports Med, DOI:10.1136/bjsports-2017-097608) & ISSN Position Stand (Jäger et al., 2017, JISSN) show 1.6-2.2 g/kg/day maximizes resistance-training muscle protein accretion. \
+        2) Caloric Surplus: Iraki et al. (2019, Sports) & Slater et al. (2019, Front Nutr) support +300 to +500 kcal/day for lean hypertrophy (~0.25-0.5 kg/week) while limiting fat gain. \
+        3) Training Split & Frequency: Schoenfeld et al. (2016/2019, Sports Med) show training each muscle 2x/week (e.g. Full Body, Upper/Lower, or PPL) outperforms 1x/week when volume is equated; 10-20 sets/muscle/week (Schoenfeld et al., 2017, J Sports Sci) across 6-20+ reps near failure (1-3 RIR). \
+        4) Rest Intervals: Schoenfeld et al. (2016, J Strength Cond Res) show 90-180s rest produces greater hypertrophy/strength than <=60s."
             .to_string(),
+        vec![
+            (
+                "Morton et al. (2018) - Dietary protein supplementation and resistance training (Br J Sports Med)".to_string(),
+                "https://pubmed.ncbi.nlm.nih.gov/28698222/".to_string(),
+            ),
+            (
+                "Jäger et al. (2017) - International Society of Sports Nutrition Position Stand: protein and exercise (JISSN)".to_string(),
+                "https://pubmed.ncbi.nlm.nih.gov/28642676/".to_string(),
+            ),
+            (
+                "Schoenfeld et al. (2017) - Dose-response relationship between weekly resistance training volume and muscle mass (J Sports Sci)".to_string(),
+                "https://pubmed.ncbi.nlm.nih.gov/27433992/".to_string(),
+            ),
+            (
+                "Iraki et al. (2019) - Nutrition Recommendations for Bodybuilders in the Off-Season (Sports)".to_string(),
+                "https://pubmed.ncbi.nlm.nih.gov/31247944/".to_string(),
+            ),
+        ],
         false,
     )
 }
@@ -586,9 +689,21 @@ fn strip_json_fence(raw: &str) -> &str {
         .trim()
 }
 
-pub fn build_plan_prompt(req: &RecommendPlanRequest, research_notes: &str) -> String {
-    let days = if req.days_per_week <= 0 { 4 } else { req.days_per_week };
-    let mins = if req.minutes_per_session <= 0 { 30 } else { req.minutes_per_session };
+pub fn build_plan_prompt(
+    req: &RecommendPlanRequest,
+    research_notes: &str,
+    grounded_sources: &[(String, String)],
+) -> String {
+    let days_pref = if req.days_per_week <= 0 {
+        "ให้ AI เลือกจำนวนวันและโครงสร้างโปรแกรมที่เหมาะสมที่สุดตามงานวิจัยเองได้เลย".to_string()
+    } else {
+        format!("{} วัน/สัปดาห์ (AI ออกแบบรูปแบบ Split ที่ดีที่สุดเองได้เลย)", req.days_per_week)
+    };
+    let mins = if req.minutes_per_session <= 0 {
+        "AI เลือกเวลาที่เหมาะสมเอง (เช่น 25-50 นาที)".to_string()
+    } else {
+        format!("~{} นาทีต่อครั้ง", req.minutes_per_session)
+    };
     let focus = if req.focus_area.trim().is_empty() {
         "สมส่วนทั้งตัว"
     } else {
@@ -599,38 +714,57 @@ pub fn build_plan_prompt(req: &RecommendPlanRequest, research_notes: &str) -> St
     } else {
         req.extra_note.trim()
     };
+    let sources_text = if grounded_sources.is_empty() {
+        "-".to_string()
+    } else {
+        grounded_sources
+            .iter()
+            .take(6)
+            .map(|(t, u)| format!("- {t} ({u})"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
 
     format!(
         r#"คุณคือโค้ชวิทยาศาสตร์การกีฬาและโภชนาการ (Evidence-Based Coach)
-จงออกแบบตารางฝึกและแผนโภชนาการเฉพาะบุคคล โดยยึดตามข้อมูลงานวิจัยจริงด้านล่างนี้เท่านั้น (ห้ามกุชื่องานวิจัยหรือตัวเลขลอยๆ)
-และกรองคำอธิบายให้กระชับ อ่านง่าย ใช้งานได้จริงสำหรับผู้ใช้ (ไม่ต้องใส่ URL หรือศัพท์วิชาการรกหน้าจอ)
+จงคิดค้นและออกแบบ **โปรแกรมการฝึก + แผนโภชนาการ** ให้ผู้ใช้เองอย่างอิสระ (ไม่ต้องฟิกรูปแบบตารางล่วงหน้า — จะเป็น Full Body, Push/Pull/Legs, Upper/Lower, 3 วัน, 4 วัน หรือ 5 วันก็ได้ตามที่งานวิจัยชี้ว่าเหมาะกับคนนี้ที่สุด!)
+โดยต้อง **อ้างอิงจากงานวิจัยจริงด้านล่างนี้เท่านั้น** (ห้ามแต่งชื่องานวิจัยปลอม) และ **กรองคำตอบให้กระชับ อ่านง่าย ใช้งานได้จริง**
 
 ข้อมูลผู้ใช้:
 - น้ำหนัก: {w:.1} กก. | ส่วนสูง: {h:.0} ซม. | อายุ: {age} ปี | เพศ: {sex}
 - เป้าหมาย: {goal} (bulk_muscle = เพิ่มน้ำหนัก+สร้างกล้าม, weight_gain = เน้นเพิ่มน้ำหนัก, recomp = ฟิตกระชับ+สร้างกล้าม)
 - สถานที่ & อุปกรณ์: {loc} (home_bodyweight = ที่บ้านตัวเปล่า/เป้/เตียง/ขอบประตู, home_dumbbells = ที่บ้านมีดัมเบล/บาร์โหน, gym = ยิมอุปกรณ์ครบ)
-- ความถี่: {days} วัน/สัปดาห์ | เวลาต่อครั้ง: ~{mins} นาที | จุดที่อยากเน้น: {focus}
+- ความถี่: {days_pref} | เวลา: {mins} | จุดที่อยากเน้น: {focus}
 - โน้ตเพิ่มเติม: {extra}
 
 หลักฐานงานวิจัยที่ค้นคว้ามา:
 {research_notes}
 
-ข้อกำหนดโครงสร้างตาราง:
-- ใช้ `split_key` จาก 4 ค่านี้เท่านั้น: "upper_a", "lower_a", "upper_b", "lower_b" (ถ้าเล่น 3 วัน ให้กระจายใส่ upper_a, lower_a, upper_b; ถ้าเล่น 4-5 วัน ให้กระจายครบทั้ง 4 วัน)
-- แต่ละวันมี 3-5 ท่าที่เหมาะกับสถานที่จริง (เช่น ถ้าที่บ้านตัวเปล่า ห้ามสั่งท่าบาร์เบล/เคเบิลยิม; ถ้าที่ยิมให้ใช้ท่าบาร์เบล/ดัมเบล/เครื่องยิมที่เหมาะสม)
-- ทุกท่าต้องมี `tiers` 3 ระดับ (จากง่ายไปยาก) และตั้ง `current_tier_index` ให้เหมาะกับผู้เริ่มต้น/ระดับกลาง (0 หรือ 1)
-- `metric_type` เป็น "reps" หรือ "hold_seconds" เท่านั้น
-- `id` เป็น slug ภาษาอังกฤษตัวเล็กสั้นๆ ไม่ซ้ำกัน เช่น "bench_press", "pushups"
+แหล่งอ้างอิงจริงที่พบ:
+{sources_text}
+
+ข้อกำหนด Output JSON:
+- `program_name`: ชื่อโปรแกรมที่คิดให้ เช่น "Full Body Hypertrophy 3 วัน" หรือ "Push / Pull / Legs 5 วัน"
+- `splits`: รายชื่อวันฝึกที่ AI ออกแบบเอง (`key` เป็น slug ตัวเล็กไม่ซ้ำและห้ามเป็น "rest", `title` เช่น "Day 1: Full Body" หรือ "Push", `subtitle` กลุ่มกล้าม, `badge` เช่น "จันทร์", `duration` เช่น "~35 นาที", `weekdays` เป็นเลขวันในสัปดาห์ 0=อาทิตย์, 1=จันทร์ ... 6=เสาร์)
+- `exercises`: ท่าฝึกที่ตรงกับอุปกรณ์จริงของ `loc` โดย `split_key` ต้องตรงกับ `key` ใน `splits` และแต่ละท่ามี `tiers` 3 ระดับจากง่ายไปยาก (`metric_type` เป็น "reps" หรือ "hold_seconds")
+- `references`: รายการงานวิจัยจริงที่นำมาอ้างอิง (`citation` ชื่อผู้วิจัย/ปี/วารสาร หรือชื่อบทความจริง, `finding` สรุปสั้นๆ 1 ประโยคว่านำมาใช้กับแผนนี้อย่างไร, `url` ลิงก์จริงถ้ามีจากแหล่งอ้างอิงด้านบน หรือ null ถ้าไม่มี)
 
 ตอบเป็น JSON รูปแบบนี้เป๊ะๆ:
 {{
   "model_used": "Gemini 3.8 Flash",
   "grounded_with_search": true,
-  "coach_summary": "สรุปแผนการฝึกและการกิน 2-3 ประโยคภาษาไทยที่ชัดเจน",
+  "program_name": "ชื่อโปรแกรมที่ออกแบบให้",
+  "coach_summary": "สรุปแผนการฝึกและการกิน 2-3 ประโยคภาษาไทยที่กรองมาแล้ว",
   "science_takeaways": [
-    "โปรตีน ... g/กก. ตามงานวิจัย Morton et al. / ISSN",
-    "พลังงานส่วนเกิน +... kcal/วัน เพื่อเพิ่ม ~0.3-0.5 กก./สัปดาห์ (Iraki et al.)",
-    "ปริมาณเซต ... เซต/กล้ามเนื้อ/สัปดาห์ พัก ... วิ (Schoenfeld et al.)"
+    "โปรตีน ... g/กก. เพราะ ...",
+    "ตารางแบบ ... เพื่อให้กระตุ้นกล้ามเนื้อ ... ครั้ง/สัปดาห์"
+  ],
+  "references": [
+    {{
+      "citation": "Morton et al. (2018), Br J Sports Med",
+      "finding": "โปรตีน ~1.6-2.2 g/กก./วัน ช่วยสร้างกล้ามเนื้อได้เต็มประสิทธิภาพร่วมกับเวทเทรนนิ่ง",
+      "url": "https://pubmed.ncbi.nlm.nih.gov/28698222/"
+    }}
   ],
   "nutrition_plan": {{
     "daily_kcal": 2400,
@@ -652,10 +786,20 @@ pub fn build_plan_prompt(req: &RecommendPlanRequest, research_notes: &str) -> St
     "bulk_surplus_kcal": 350,
     "protein_per_kg": 1.8
   }},
+  "splits": [
+    {{
+      "key": "full_a",
+      "title": "Full Body A",
+      "subtitle": "อก, หลัง, ขา",
+      "badge": "จันทร์",
+      "duration": "~35 นาที",
+      "weekdays": [1]
+    }}
+  ],
   "exercises": [
     {{
       "id": "pushups",
-      "split_key": "upper_a",
+      "split_key": "full_a",
       "sort_order": 1,
       "name_en": "Push-ups",
       "name_th": "วิดพื้น",
@@ -722,8 +866,16 @@ mod tests {
         {
           "model_used": "Gemini 3.8 Flash",
           "grounded_with_search": true,
-          "coach_summary": "แผนเพิ่มน้ำหนักและกล้ามเนื้อที่บ้าน 4 วัน",
+          "program_name": "Full Body 3 วัน",
+          "coach_summary": "แผนเพิ่มน้ำหนักและกล้ามเนื้อที่บ้าน 3 วัน",
           "science_takeaways": ["โปรตีน 1.8 g/กก. (ISSN/Morton)"],
+          "references": [
+            {
+              "citation": "Morton et al. (2018), Br J Sports Med",
+              "finding": "โปรตีน 1.6-2.2 g/กก./วัน ช่วยเพิ่มมวลกล้ามเนื้อ",
+              "url": "https://pubmed.ncbi.nlm.nih.gov/28698222/"
+            }
+          ],
           "nutrition_plan": {
             "daily_kcal": 2400,
             "protein_g": 81,
@@ -744,10 +896,20 @@ mod tests {
             "bulk_surplus_kcal": 350,
             "protein_per_kg": 1.8
           },
+          "splits": [
+            {
+              "key": "full_a",
+              "title": "Full Body A",
+              "subtitle": "ทั้งตัว",
+              "badge": "จันทร์",
+              "duration": "~35 นาที",
+              "weekdays": [1]
+            }
+          ],
           "exercises": [
             {
               "id": "pushups",
-              "split_key": "upper_a",
+              "split_key": "full_a",
               "sort_order": 1,
               "name_en": "Push-ups",
               "name_th": "วิดพื้น",
@@ -767,6 +929,8 @@ mod tests {
 
         let plan = parse_plan_json(sample).expect("parse plan json");
         assert_eq!(plan.nutrition_plan.daily_kcal, 2400);
+        assert_eq!(plan.splits.len(), 1);
+        assert_eq!(plan.references.len(), 1);
         assert_eq!(plan.exercises.len(), 1);
     }
 }

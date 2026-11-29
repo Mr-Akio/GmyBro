@@ -1,5 +1,21 @@
 import { addDays, formatLocalDate } from './date';
-import type { AppSettings, Exercise, GmyBroState, NutritionChecklistItem, NutritionLog, WeightLog, WorkoutLog } from './types';
+import type {
+  AppSettings,
+  Exercise,
+  GmyBroState,
+  NutritionChecklistItem,
+  NutritionLog,
+  ProgramSplit,
+  WeightLog,
+  WorkoutLog
+} from './types';
+
+export const DEFAULT_SPLITS: ProgramSplit[] = [
+  { key: 'upper_a', title: 'Upper A', subtitle: 'อก, ไหล่, หลังแขน', badge: 'จันทร์', duration: '~25 นาที', weekdays: [1] },
+  { key: 'lower_a', title: 'Lower A', subtitle: 'ต้นขา, ก้น, น่อง', badge: 'อังคาร', duration: '~25 นาที', weekdays: [2] },
+  { key: 'upper_b', title: 'Upper B', subtitle: 'หลัง, หน้าแขน, อก', badge: 'พฤหัส', duration: '~25 นาที', weekdays: [4] },
+  { key: 'lower_b', title: 'Lower B', subtitle: 'ขา, แกนกลางลำตัว', badge: 'ศุกร์', duration: '~25 นาที', weekdays: [5] }
+];
 
 export const DEFAULT_SETTINGS: AppSettings = {
   start_weight: 45,
@@ -11,7 +27,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   sex: 'male',
   activity_multiplier: 1.5,
   bulk_surplus_kcal: 350,
-  protein_per_kg: 1.8
+  protein_per_kg: 1.8,
+  program_splits: DEFAULT_SPLITS
 };
 
 export const DEFAULT_EXERCISES: Exercise[] = [

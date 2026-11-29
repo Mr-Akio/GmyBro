@@ -8,6 +8,7 @@ import type {
   FatigueRating,
   GmyBroState,
   NutritionChecklistItem,
+  ProgramSplit,
   SetLogEntry,
   SplitKey,
   WeightLog,
@@ -129,7 +130,7 @@ export async function runSync(silent: boolean = false): Promise<boolean> {
 
 export function saveWorkoutLog(params: {
   workout_date: string;
-  split_key: Exclude<SplitKey, 'rest'>;
+  split_key: SplitKey;
   exercise: Exercise;
   sets_data: SetLogEntry[];
   fatigue: FatigueRating;
@@ -255,11 +256,19 @@ export function deleteExercise(exerciseId: string): void {
   }));
 }
 
-export function applyAiPlan(settingsPatch: AppSettings, exercises: Exercise[]): void {
+export function applyAiPlan(
+  settingsPatch: AppSettings,
+  splits: ProgramSplit[],
+  exercises: Exercise[]
+): void {
   const now = new Date().toISOString();
   mutate((s) => ({
     ...s,
-    settings: { ...s.settings, ...settingsPatch },
+    settings: {
+      ...s.settings,
+      ...settingsPatch,
+      program_splits: splits.length > 0 ? splits : s.settings.program_splits
+    },
     exercises: exercises.map((ex, idx) => ({
       ...ex,
       sort_order: ex.sort_order || idx + 1,

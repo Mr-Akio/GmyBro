@@ -44,7 +44,7 @@ pub async fn get_today_workout(
     let scheduled_split = split_for_date(date).to_string();
     let active_split = query
         .split
-        .filter(|s| matches!(s.as_str(), "upper_a" | "lower_a" | "upper_b" | "lower_b" | "rest"))
+        .filter(|s| !s.trim().is_empty() && s.len() <= 40)
         .unwrap_or_else(|| scheduled_split.clone());
 
     if active_split == "rest" {

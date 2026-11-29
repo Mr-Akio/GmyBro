@@ -34,6 +34,8 @@ pub struct UpdateSettingsInput {
     pub bulk_surplus_kcal: i32,
     #[serde(default = "default_protein_per_kg")]
     pub protein_per_kg: f64,
+    #[serde(default)]
+    pub program_splits: serde_json::Value,
 }
 
 fn default_height_cm() -> f64 {
@@ -125,6 +127,7 @@ pub async fn update_routines(
                 activity_multiplier = $8,
                 bulk_surplus_kcal = $9,
                 protein_per_kg = $10,
+                program_splits = $11,
                 updated_at = NOW()
             WHERE id = 1
             "#,
@@ -139,6 +142,11 @@ pub async fn update_routines(
         .bind(s.activity_multiplier)
         .bind(s.bulk_surplus_kcal)
         .bind(s.protein_per_kg)
+        .bind(if s.program_splits.is_array() {
+            s.program_splits
+        } else {
+            json!([])
+        })
         .execute(&state.pool)
         .await?;
     }

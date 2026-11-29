@@ -1,19 +1,17 @@
 <script lang="ts">
-  import { Check, Loader2, ShieldCheck, Sparkles, X } from 'lucide-svelte';
+  import { BookOpen, Check, ExternalLink, Loader2, ShieldCheck, Sparkles, X } from 'lucide-svelte';
   import {
     recommendPlanWithAi,
     type RecommendPlanRequest,
     type RecommendPlanResponse
   } from '../lib/api';
   import { vibrate } from '../lib/audio';
-  import { SPLIT_META } from '../lib/date';
   import { appState, applyAiPlan } from '../lib/store';
-  import type { SplitKey } from '../lib/types';
 
   interface Props {
     open: boolean;
     onclose: () => void;
-    onapplied?: () => void;
+    onapplied?: (firstSplitKey?: string) => void;
   }
 
   let { open, onclose, onapplied }: Props = $props();
@@ -23,15 +21,15 @@
       $appState.settings.start_weight
   );
 
-  // Interactive Questionnaire State
+  // Interactive Questionnaire State (0 = Let AI decide optimal schedule)
   let weightKg = $state(45);
   let heightCm = $state(170);
   let age = $state(22);
   let sex = $state<'male' | 'female'>('male');
   let goal = $state<RecommendPlanRequest['goal']>('bulk_muscle');
   let location = $state<RecommendPlanRequest['location']>('home_bodyweight');
-  let daysPerWeek = $state(4);
-  let minutesPerSession = $state(30);
+  let daysPerWeek = $state(0);
+  let minutesPerSession = $state(0);
   let focusArea = $state('สมส่วนทั้งตัว');
   let extraNote = $state('');
 
@@ -78,20 +76,29 @@
 
   function handleApplyPlan() {
     if (!result) return;
-    applyAiPlan(result.settings_patch, result.exercises);
+    applyAiPlan(result.settings_patch, result.splits ?? [], result.exercises ?? []);
     vibrate([40, 60, 40]);
-    onapplied?.();
+    onapplied?.(result.splits?.[0]?.key);
     onclose();
   }
 
   const groupedPreview = $derived.by(() => {
     if (!result) return [];
-    const order: Array<Exclude<SplitKey, 'rest'>> = ['upper_a', 'lower_a', 'upper_b', 'lower_b'];
-    return order
-      .map((k) => ({
-        key: k,
-        title: SPLIT_META[k].title,
-        items: result!.exercises.filter((e) => e.split_key === k)
+    const splits =
+      result.splits && result.splits.length > 0
+        ? result.splits
+        : Array.from(new Set(result.exercises.map((e) => e.split_key))).map((k) => ({
+            key: k,
+            title: k,
+            badge: 'ฝึก'
+          }));
+
+    return splits
+      .map((s) => ({
+        key: s.key,
+        title: s.title,
+        badge: s.badge,
+        items: result!.exercises.filter((e) => e.split_key === s.key)
       }))
       .filter((g) => g.items.length > 0);
   });
@@ -107,8 +114,8 @@
             <Sparkles class="h-4 w-4" />
           </div>
           <div>
-            <h2 class="text-sm font-bold text-white">AI Coach จัดตารางฝึก & โภชนาการ</h2>
-            <p class="text-[11px] text-zinc-400">Gemini 3.8 Flash + กรองจากงานวิจัยจริง</p>
+            <h2 class="text-sm font-bold text-white">AI Coach ออกแบบโปรแกรมให้คุณ</h2>
+            <p class="text-[11px] text-zinc-400">Gemini 3.8 Flash · คิดโปรแกรมอิสระ + อ้างอิงงานวิจัยจริง</p>
           </div>
         </div>
         <button
@@ -210,32 +217,42 @@
           <div class="grid grid-cols-2 gap-3">
             <div>
               <div class="mb-1.5 font-semibold text-zinc-300">3. วัน/สัปดาห์</div>
-              <div class="grid grid-cols-3 gap-1">
-                {#each [3, 4, 5] as d}
+              <div class="grid grid-cols-4 gap-1">
+                {#each [
+                  { v: 0, l: 'AI คิดให้' },
+                  { v: 3, l: '3' },
+                  { v: 4, l: '4' },
+                  { v: 5, l: '5' }
+                ] as opt (opt.v)}
                   <button
                     type="button"
-                    onclick={() => (daysPerWeek = d)}
-                    class="rounded-xl border py-2 font-bold {daysPerWeek === d
+                    onclick={() => (daysPerWeek = opt.v)}
+                    class="rounded-xl border py-2 text-[11px] font-bold {daysPerWeek === opt.v
                       ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
                       : 'border-zinc-800 bg-zinc-950 text-zinc-400'}"
                   >
-                    {d} วัน
+                    {opt.l}
                   </button>
                 {/each}
               </div>
             </div>
             <div>
               <div class="mb-1.5 font-semibold text-zinc-300">4. เวลาต่อครั้ง</div>
-              <div class="grid grid-cols-3 gap-1">
-                {#each [25, 45, 60] as m}
+              <div class="grid grid-cols-4 gap-1">
+                {#each [
+                  { v: 0, l: 'AI คิดให้' },
+                  { v: 25, l: '25น.' },
+                  { v: 45, l: '45น.' },
+                  { v: 60, l: '60น.' }
+                ] as opt (opt.v)}
                   <button
                     type="button"
-                    onclick={() => (minutesPerSession = m)}
-                    class="rounded-xl border py-2 font-bold {minutesPerSession === m
+                    onclick={() => (minutesPerSession = opt.v)}
+                    class="rounded-xl border py-2 text-[11px] font-bold {minutesPerSession === opt.v
                       ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
                       : 'border-zinc-800 bg-zinc-950 text-zinc-400'}"
                   >
-                    {m} น.
+                    {opt.l}
                   </button>
                 {/each}
               </div>
@@ -278,7 +295,7 @@
               <div class="flex items-center justify-between text-[11px] font-semibold text-emerald-300">
                 <span class="flex items-center gap-1">
                   <ShieldCheck class="h-3.5 w-3.5" />
-                  กรองจากงานวิจัยจริง ({result.model_used})
+                  {result.program_name || 'โปรแกรมแนะนำ'} ({result.model_used})
                 </span>
                 {#if result.grounded_with_search}
                   <span class="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px]">
@@ -325,12 +342,45 @@
               </div>
             {/if}
 
+            <!-- Real Research Citations -->
+            {#if result.references?.length > 0}
+              <div class="rounded-xl border border-zinc-800 bg-zinc-950/70 p-3">
+                <div class="flex items-center gap-1.5 font-bold text-emerald-300">
+                  <BookOpen class="h-3.5 w-3.5" />
+                  งานวิจัยและแหล่งอ้างอิงจริง
+                </div>
+                <div class="mt-2 space-y-2">
+                  {#each result.references as refItem, rIdx (`${refItem.citation}_${rIdx}`)}
+                    <div class="rounded-lg bg-zinc-900/90 p-2 text-[11px]">
+                      <div class="flex items-start justify-between gap-2 font-semibold text-zinc-100">
+                        <span>{refItem.citation}</span>
+                        {#if refItem.url}
+                          <a
+                            href={refItem.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            class="inline-flex shrink-0 items-center gap-0.5 text-[10px] text-cyan-400 underline"
+                          >
+                            ที่มา <ExternalLink class="h-3 w-3" />
+                          </a>
+                        {/if}
+                      </div>
+                      <p class="mt-0.5 text-zinc-400">{refItem.finding}</p>
+                    </div>
+                  {/each}
+                </div>
+              </div>
+            {/if}
+
             <!-- Exercises Preview -->
             <div class="space-y-2">
               <div class="font-bold text-white">ตารางฝึกที่จะแอดให้ ({result.exercises.length} ท่า)</div>
               {#each groupedPreview as grp (grp.key)}
                 <div class="rounded-xl border border-zinc-800 bg-zinc-950 p-2.5">
-                  <div class="mb-1.5 font-bold text-emerald-400">{grp.title}</div>
+                  <div class="mb-1.5 flex items-center justify-between font-bold text-emerald-400">
+                    <span>{grp.title}</span>
+                    <span class="text-[10px] font-normal text-zinc-400">{grp.badge}</span>
+                  </div>
                   <div class="space-y-1">
                     {#each grp.items as ex (ex.id)}
                       <div class="flex items-center justify-between text-[11px]">
@@ -363,10 +413,10 @@
           >
             {#if loading}
               <Loader2 class="h-4 w-4 animate-spin" />
-              กำลังค้นคว้างานวิจัย & จัดตารางด้วย Gemini 3.8...
+              กำลังค้นคว้างานวิจัย & ออกแบบโปรแกรมด้วย Gemini 3.8...
             {:else}
               <Sparkles class="h-4 w-4" />
-              ให้ AI แนะนำ & จัดตารางเลย (Gemini 3.8)
+              ให้ AI ค้นวิจัย & ออกแบบโปรแกรมเลย (Gemini 3.8)
             {/if}
           </button>
         {:else}

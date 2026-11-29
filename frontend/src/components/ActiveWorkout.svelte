@@ -19,7 +19,13 @@
   } from 'lucide-svelte';
   import { playTick, playTimerDone, vibrate, WakeLockController } from '../lib/audio';
   import { calculateBackpackKg } from '../lib/calculators';
-  import { formatLocalDate, SPLIT_META, splitForDate, thaiWeekday } from '../lib/date';
+  import {
+    formatLocalDate,
+    getActiveSplits,
+    getSplitMeta,
+    splitForDate,
+    thaiWeekday
+  } from '../lib/date';
   import { evaluateProgression } from '../lib/progression';
   import {
     appState,
@@ -31,8 +37,10 @@
   import AiPlanWizardModal from './AiPlanWizardModal.svelte';
 
   const today = formatLocalDate();
-  const scheduledSplit = splitForDate(today);
-  let activeSplit = $state<SplitKey>(scheduledSplit);
+  const programSplits = $derived(getActiveSplits($appState.settings.program_splits));
+  const scheduledSplit = $derived(splitForDate(today, programSplits));
+  let activeSplit = $state<SplitKey>(splitForDate(today, $appState.settings.program_splits));
+  const activeMeta = $derived(getSplitMeta(activeSplit, programSplits));
   let showRules = $state(false);
   let soundEnabled = $state(true);
   let aiWizardOpen = $state(false);
@@ -289,10 +297,10 @@
           {/if}
         </div>
         <h1 class="mt-1 text-2xl font-bold tracking-tight text-white">
-          {SPLIT_META[activeSplit].title}
+          {activeMeta.title}
         </h1>
         <p class="text-sm text-zinc-400">
-          {SPLIT_META[activeSplit].subtitle} · {SPLIT_META[activeSplit].duration}
+          {activeMeta.subtitle} · {activeMeta.duration}
         </p>
       </div>
 
@@ -332,18 +340,17 @@
 
     <!-- Split Switcher -->
     <div class="mt-3 flex gap-1 overflow-x-auto pb-1">
-      {#each ['upper_a', 'lower_a', 'upper_b', 'lower_b', 'rest'] as key (key)}
-        {@const splitKey = key as SplitKey}
+      {#each [...programSplits.map((s) => s.key), 'rest'] as key (key)}
         <button
           type="button"
-          onclick={() => (activeSplit = splitKey)}
+          onclick={() => (activeSplit = key)}
           class="shrink-0 rounded-xl px-2.5 py-1.5 text-[11px] font-semibold transition active:scale-95 {activeSplit ===
-          splitKey
+          key
             ? 'bg-emerald-500 text-zinc-950'
             : 'bg-zinc-800 text-zinc-400 hover:text-zinc-200'}"
         >
-          {splitKey === 'rest' ? 'Rest' : SPLIT_META[splitKey].title}
-          {#if splitKey === scheduledSplit}
+          {key === 'rest' ? 'Rest' : getSplitMeta(key, programSplits).title}
+          {#if key === scheduledSplit}
             <span class="ml-0.5 opacity-75">•</span>
           {/if}
         </button>
@@ -498,20 +505,15 @@
         กล้ามเนื้อโตตอนพักและตอนกินถึง! อย่าลืมเช็กลิสต์ข้าว 3 มื้อ + เกนเนอร์ในแท็บ "สาย Bulk"
       </p>
       <div class="mt-5 flex flex-wrap justify-center gap-2">
-        <button
-          type="button"
-          onclick={() => (activeSplit = 'upper_a')}
-          class="rounded-xl bg-zinc-800 px-4 py-2.5 text-xs font-semibold text-zinc-200 active:scale-95"
-        >
-          เล่น Upper A ชดเชย
-        </button>
-        <button
-          type="button"
-          onclick={() => (activeSplit = 'lower_a')}
-          class="rounded-xl bg-zinc-800 px-4 py-2.5 text-xs font-semibold text-zinc-200 active:scale-95"
-        >
-          เล่น Lower A ชดเชย
-        </button>
+        {#each programSplits.slice(0, 2) as sp (sp.key)}
+          <button
+            type="button"
+            onclick={() => (activeSplit = sp.key)}
+            class="rounded-xl bg-zinc-800 px-4 py-2.5 text-xs font-semibold text-zinc-200 active:scale-95"
+          >
+            เล่น {sp.title} ชดเชย
+          </button>
+        {/each}
       </div>
     </div>
   {:else}
@@ -754,11 +756,9 @@
 <AiPlanWizardModal
   open={aiWizardOpen}
   onclose={() => (aiWizardOpen = false)}
-  onapplied={() => {
+  onapplied={(firstSplitKey) => {
     draftSets = {};
     draftFatigue = {};
-    if (activeSplit === 'rest') {
-      activeSplit = 'upper_a';
-    }
+    activeSplit = firstSplitKey ?? programSplits[0]?.key ?? 'rest';
   }}
 />

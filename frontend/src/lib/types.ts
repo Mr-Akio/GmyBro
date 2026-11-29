@@ -1,7 +1,16 @@
-export type SplitKey = 'upper_a' | 'lower_a' | 'upper_b' | 'lower_b' | 'rest';
+export type SplitKey = string;
 export type MetricType = 'reps' | 'hold_seconds';
 export type FatigueRating = 'easy' | 'good' | 'exhausted';
 export type ChecklistItemType = 'boolean' | 'scoops';
+
+export interface ProgramSplit {
+  key: string;
+  title: string;
+  subtitle: string;
+  badge: string;
+  duration: string;
+  weekdays: number[]; // 0=Sun .. 6=Sat
+}
 
 export interface AppSettings {
   start_weight: number;
@@ -14,11 +23,12 @@ export interface AppSettings {
   activity_multiplier: number;
   bulk_surplus_kcal: number;
   protein_per_kg: number;
+  program_splits?: ProgramSplit[];
 }
 
 export interface Exercise {
   id: string;
-  split_key: Exclude<SplitKey, 'rest'>;
+  split_key: string;
   sort_order: number;
   name_en: string;
   name_th: string;
@@ -43,7 +53,7 @@ export interface SetLogEntry {
 export interface WorkoutLog {
   id: string;
   workout_date: string; // YYYY-MM-DD
-  split_key: Exclude<SplitKey, 'rest'>;
+  split_key: string;
   exercise_id: string;
   tier_index: number;
   tier_name: string;
