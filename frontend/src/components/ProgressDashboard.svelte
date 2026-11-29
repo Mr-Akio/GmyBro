@@ -1,10 +1,12 @@
 <script lang="ts">
+  import { slide } from 'svelte/transition';
   import { Calendar, Check, Dumbbell, Flame, Lock, Scale, TrendingUp, Trophy, Utensils } from 'lucide-svelte';
+  import { playCheckPop } from '../lib/audio';
   import { calculateWeightPace } from '../lib/calculators';
   import { buildHeatmap, getSplitMeta } from '../lib/date';
-  import { computeGameSummary } from '../lib/gamification';
-  import { appState } from '../lib/store';
-  import type { HeatmapDay } from '../lib/types';
+  import { computeGameSummary, type PathNode } from '../lib/gamification';
+  import { activeTab, appState } from '../lib/store';
+  import type { HeatmapDay, WeightLog } from '../lib/types';
   import BroMascot from './BroMascot.svelte';
 
   const game = $derived(computeGameSummary($appState));
@@ -27,6 +29,8 @@
   });
 
   let selectedDay = $state<HeatmapDay | null>(null);
+  let selectedNodeId = $state<string | null>(null);
+  let selectedWeightPoint = $state<WeightLog | null>(null);
 
   const levelColor = (level: number) => {
     switch (level) {
@@ -120,6 +124,17 @@
       .sort((a, b) => b.date.localeCompare(a.date))
       .slice(0, 8);
   });
+
+  const selectedNode = $derived(
+    game.pathNodes.find((n) => n.id === selectedNodeId) ?? null
+  );
+
+  function ctaForNode(node: PathNode): { label: string; tab: 'workout' | 'bulk' } {
+    if (node.icon === 'scale' || node.icon === 'utensils') {
+      return { label: 'ไปแท็บสาย Bulk →', tab: 'bulk' };
+    }
+    return { label: 'ไปเล่นวันนี้ →', tab: 'workout' };
+  }
 </script>
 
 <div class="space-y-4 pb-28">
@@ -156,13 +171,13 @@
     </div>
   </div>
 
-  <!-- Duolingo-Style Bulk Journey Node Path -->
+  <!-- Duolingo-Style Interactive Bulk Journey Node Path -->
   <section class="gb-card p-4">
     <div class="flex items-center justify-between gap-2">
       <div>
         <h2 class="text-base font-bold text-white">เส้นทางปั้นหุ่น (Bulk Path)</h2>
         <p class="text-xs tabular-nums text-zinc-400">
-          Lv.{game.level} {game.rankTitle} · {game.totalXp} XP
+          Lv.{game.level} {game.rankTitle} · {game.totalXp} XP · แตะแต่ละด่านได้
         </p>
       </div>
       <span class="rounded-xl border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-1 text-xs font-bold tabular-nums text-emerald-300">
@@ -170,24 +185,33 @@
       </span>
     </div>
 
-    <div class="relative mt-5 flex flex-col items-center space-y-4">
+    <div class="relative mt-5 flex flex-col items-center space-y-3">
       <div class="pointer-events-none absolute top-6 bottom-6 left-1/2 w-0.5 -translate-x-1/2 bg-white/[0.08]" aria-hidden="true"></div>
       {#each game.pathNodes as node, idx (node.id)}
         {@const offsetClass =
           idx % 4 === 1
-            ? 'translate-x-6'
+            ? 'translate-x-5'
             : idx % 4 === 3
-              ? '-translate-x-6'
+              ? '-translate-x-5'
               : ''}
-        <div class="relative z-10 flex w-full items-center justify-center">
-          <div class="flex items-center gap-3 rounded-2xl px-2 py-1 transition-transform {offsetClass}">
+        {@const isExpanded = selectedNodeId === node.id}
+        <div class="relative z-10 flex w-full flex-col items-center">
+          <button
+            type="button"
+            onclick={() => {
+              playCheckPop(node.status !== 'locked');
+              selectedNodeId = isExpanded ? null : node.id;
+            }}
+            aria-expanded={isExpanded}
+            class="flex items-center gap-3 rounded-2xl px-2 py-1 text-left transition active:scale-95 {offsetClass}"
+          >
             <div
               class="flex h-14 w-14 shrink-0 items-center justify-center rounded-full border-4 shadow-lg transition {node.status ===
               'done'
                 ? 'border-emerald-300 bg-emerald-500 text-zinc-950'
                 : node.status === 'current'
                   ? 'border-amber-300 bg-amber-400 text-zinc-950 shadow-amber-400/25'
-                  : 'border-zinc-700 bg-[#1c1e24] text-zinc-400'}"
+                  : 'border-zinc-700 bg-[#1c1e24] text-zinc-400'} {isExpanded ? 'ring-4 ring-white/15' : ''}"
             >
               {#if node.status === 'done'}
                 <Check class="h-6 w-6 stroke-[3]" aria-hidden="true" />
@@ -206,10 +230,12 @@
               {/if}
             </div>
 
-            <div class="w-[156px] rounded-xl bg-[#0b0c0e]/90 px-2.5 py-1.5 text-left border border-white/[0.06]">
+            <div class="w-[160px] rounded-xl border px-2.5 py-2 transition {isExpanded
+              ? 'border-emerald-400/50 bg-[#16181e]'
+              : 'border-white/[0.06] bg-[#0b0c0e]/95'}">
               <div
                 class="text-xs font-bold {node.status === 'locked'
-                  ? 'text-zinc-400'
+                  ? 'text-zinc-300'
                   : node.status === 'current'
                     ? 'text-amber-300'
                     : 'text-emerald-300'}"
@@ -222,7 +248,35 @@
             {#if node.status === 'current'}
               <BroMascot mood={game.mascotMood} size={40} />
             {/if}
-          </div>
+          </button>
+
+          {#if isExpanded && selectedNode}
+            {@const cta = ctaForNode(selectedNode)}
+            <div
+              transition:slide={{ duration: 150 }}
+              class="gb-inset mt-2 flex w-full items-center justify-between gap-2 border-emerald-500/35 px-3 py-2.5 text-xs"
+            >
+              <div>
+                <div class="font-bold text-white">
+                  {selectedNode.status === 'done'
+                    ? 'ปลดล็อกสำเร็จแล้ว!'
+                    : selectedNode.status === 'current'
+                      ? 'ด่านเป้าหมายปัจจุบันของคุณ'
+                      : 'ด่านถัดไปในเส้นทาง'}
+                </div>
+                <div class="text-[11px] text-zinc-400">{selectedNode.subtitle}</div>
+              </div>
+              {#if selectedNode.status !== 'done'}
+                <button
+                  type="button"
+                  onclick={() => activeTab.set(cta.tab)}
+                  class="shrink-0 rounded-xl bg-emerald-500 px-3 py-2 text-[11px] font-extrabold text-zinc-950 active:scale-95"
+                >
+                  {cta.label}
+                </button>
+              {/if}
+            </div>
+          {/if}
         </div>
       {/each}
     </div>
@@ -251,7 +305,10 @@
             {#each col as day (day.date)}
               <button
                 type="button"
-                onclick={() => (selectedDay = day)}
+                onclick={() => {
+                  playCheckPop(day.level > 0);
+                  selectedDay = day;
+                }}
                 class="h-4 w-4 rounded-[4px] border transition hover:scale-110 {levelColor(day.level)} {selectedDay?.date === day.date ? 'ring-2 ring-cyan-300' : ''}"
                 title={`${day.date}: เล่น ${day.workout_count} ท่า, กิน ${day.nutrition_checked}/${day.nutrition_total}`}
                 aria-label={`${day.date} level ${day.level}`}
@@ -278,7 +335,7 @@
     {/if}
   </section>
 
-  <!-- Body Weight Line Chart -->
+  <!-- Body Weight Line Chart (interactive data points) -->
   <section class="gb-card p-4">
     <div class="flex items-center justify-between gap-2">
       <div>
@@ -317,7 +374,14 @@
 
     {#if weights.length === 0}
       <div class="mt-4 rounded-xl border border-dashed border-white/10 p-6 text-center text-xs text-zinc-400">
-        ยังไม่มีข้อมูลน้ำหนัก — ไปบันทึกครั้งแรกในแท็บ "สาย Bulk" ได้เลย
+        ยังไม่มีข้อมูลน้ำหนัก
+        <button
+          type="button"
+          onclick={() => activeTab.set('bulk')}
+          class="ml-1 font-bold text-cyan-300 underline"
+        >
+          ไปบันทึกครั้งแรกเลย →
+        </button>
       </div>
     {:else}
       <div class="mt-3">
@@ -375,14 +439,50 @@
             />
           {/if}
 
-          <!-- Points -->
+          <!-- Clickable Data Points -->
           {#each chartModel.pts as pt (pt.id)}
-            <circle cx={pt.x} cy={pt.y} r="4" fill="#070709" stroke="#22d3ee" stroke-width="2.5" />
-            <text x={pt.x} y={pt.y - 8} text-anchor="middle" fill="#e4e4e7" font-size="9" font-weight="bold">
-              {pt.weight_kg}
-            </text>
+            {@const isSel = selectedWeightPoint?.id === pt.id}
+            <g
+              role="button"
+              tabindex="0"
+              aria-label={`วันที่ ${pt.log_date} น้ำหนัก ${pt.weight_kg} กก.`}
+              onclick={() => {
+                playCheckPop(true);
+                selectedWeightPoint = isSel ? null : pt;
+              }}
+              onkeydown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  selectedWeightPoint = isSel ? null : pt;
+                }
+              }}
+              class="cursor-pointer"
+            >
+              <circle cx={pt.x} cy={pt.y} r="13" fill="transparent" />
+              <circle
+                cx={pt.x}
+                cy={pt.y}
+                r={isSel ? 5.5 : 4}
+                fill={isSel ? '#22d3ee' : '#070709'}
+                stroke="#22d3ee"
+                stroke-width="2.5"
+              />
+              <text x={pt.x} y={pt.y - 8} text-anchor="middle" fill="#e4e4e7" font-size="9" font-weight="bold">
+                {pt.weight_kg}
+              </text>
+            </g>
           {/each}
         </svg>
+
+        {#if selectedWeightPoint}
+          <div class="gb-inset mt-2 flex items-center justify-between gap-2 px-3 py-2 text-xs">
+            <span class="font-semibold tabular-nums text-cyan-300">
+              {selectedWeightPoint.log_date} · {selectedWeightPoint.weight_kg.toFixed(1)} กก.
+            </span>
+            <span class="truncate text-zinc-400">
+              {selectedWeightPoint.note || 'ไม่มีโน้ต'}
+            </span>
+          </div>
+        {/if}
       </div>
     {/if}
   </section>

@@ -1,6 +1,11 @@
 // Offline Web Audio API synthesis + Vibration + Screen Wake Lock
 
 let audioCtx: AudioContext | null = null;
+let globalSoundMuted = false;
+
+export function setSoundMuted(muted: boolean): void {
+  globalSoundMuted = muted;
+}
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -17,12 +22,17 @@ function getAudioContext(): AudioContext | null {
   return audioCtx;
 }
 
+export function unlockAudio(): void {
+  getAudioContext();
+}
+
 export function playTone(
   freq: number = 880,
   durationMs: number = 90,
   volume: number = 0.2,
   type: OscillatorType = 'sine'
 ): void {
+  if (globalSoundMuted) return;
   const ctx = getAudioContext();
   if (!ctx) return;
   try {
@@ -40,6 +50,13 @@ export function playTone(
     osc.stop(ctx.currentTime + durationMs / 1000);
   } catch {
     // Ignore audio errors on restricted devices
+  }
+}
+
+export function playCheckPop(successPitch: boolean = true): void {
+  playTone(successPitch ? 784 : 520, 75, 0.14, 'triangle');
+  if (successPitch) {
+    setTimeout(() => playTone(1046, 95, 0.14, 'sine'), 55);
   }
 }
 
@@ -74,7 +91,7 @@ export function vibrate(pattern: number | number[] = 40): void {
     try {
       navigator.vibrate(pattern);
     } catch {
-      // Ignore
+      // Ignore on unsupported browsers (e.g. iOS Safari)
     }
   }
 }

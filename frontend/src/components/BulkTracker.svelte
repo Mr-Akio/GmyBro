@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { slide } from 'svelte/transition';
   import {
     Camera,
     Check,
@@ -12,10 +13,11 @@
     Sparkles,
     Trash2,
     Utensils,
+    Zap,
     X
   } from 'lucide-svelte';
   import { analyzeMealWithAi } from '../lib/api';
-  import { vibrate } from '../lib/audio';
+  import { playCheckPop, vibrate } from '../lib/audio';
   import { calculateBulkTargets, estimateDayIntake } from '../lib/calculators';
   import { formatLocalDate } from '../lib/date';
   import { compressFoodImage, type CompressedImage } from '../lib/image';
@@ -24,6 +26,7 @@
     saveNutritionDay,
     saveWeightLog,
     showToast,
+    triggerXpBurst,
     updateChecklistItems
   } from '../lib/store';
   import type { AiMealItem, NutritionChecklistItem, NutritionLog } from '../lib/types';
@@ -59,6 +62,9 @@
     Math.min(100, Math.round((intake.proteinG / Math.max(1, targets.targetProteinG)) * 100))
   );
 
+  // Top Food Logging Mode Switcher: Quick Log (default immediate) | AI Photo/Text Scan
+  let logMode = $state<'quick' | 'ai'>('quick');
+
   // Gemini AI Meal Analyzer (Text + Photo)
   let mealPrompt = $state('');
   let attachedPhoto = $state<CompressedImage | null>(null);
@@ -66,7 +72,7 @@
   let analyzingMeal = $state(false);
   let aiError = $state('');
 
-  // Quick Manual Meal / Rice + Snack Entry (instant offline-safe logging with visual confirmation)
+  // Quick Manual Meal / Rice + Snack Entry (instant offline-safe logging)
   let quickMealName = $state('');
   let quickMealKcal = $state('');
   let quickSavedNotice = $state('');
@@ -81,26 +87,31 @@
     }
   });
 
-  const QUICK_FOOD_PRESETS: Array<{ label: string; item: AiMealItem; markMealSlot?: boolean }> = [
+  const QUICK_FOOD_PRESETS: Array<{ label: string; badge: string; item: AiMealItem; markMealSlot?: boolean }> = [
     {
       label: 'ข้าว+กับข้าว 1 จาน',
+      badge: '~550',
       item: { name: 'ข้าว+กับข้าว 1 จาน', kcal: 550, protein_g: 22, carbs_g: 68, fat_g: 18 },
       markMealSlot: true
     },
     {
       label: 'ไข่ต้ม 2 ฟอง',
+      badge: '~150',
       item: { name: 'ไข่ต้ม 2 ฟอง', kcal: 150, protein_g: 13, carbs_g: 2, fat_g: 10 }
     },
     {
       label: 'อกไก่เซเว่น',
+      badge: '~165',
       item: { name: 'อกไก่เซเว่น', kcal: 165, protein_g: 31, carbs_g: 2, fat_g: 3 }
     },
     {
       label: 'นมถั่วเหลือง',
+      badge: '~150',
       item: { name: 'นมถั่วเหลือง 1 กล่อง', kcal: 150, protein_g: 10, carbs_g: 16, fat_g: 5 }
     },
     {
       label: 'กล้วยหอม 1 ลูก',
+      badge: '~105',
       item: { name: 'กล้วยหอม 1 ลูก', kcal: 105, protein_g: 1, carbs_g: 27, fat_g: 0 }
     }
   ];
@@ -167,7 +178,6 @@
   }
 
   function addQuickMealEntry(item: AiMealItem, markMealSlot: boolean = false) {
-    // Preserve baseline checklist estimate if user is transitioning from checklist-only mode
     const seedChecklistEntries: AiMealItem[] = [];
     if ((dayLog.ai_entries?.length ?? 0) === 0 && intake.kcal > 0) {
       seedChecklistEntries.push({
@@ -207,7 +217,9 @@
       ai_tip: dayLog.ai_tip
     });
 
+    playCheckPop(true);
     vibrate(25);
+    triggerXpBurst(`+${item.kcal} kcal`);
     const msg = `บันทึก "${item.name}" (+${item.kcal} kcal) แล้ว`;
     quickSavedNotice = msg;
     showToast(msg, 'success');
@@ -219,6 +231,7 @@
   function submitQuickMealForm() {
     const trimmedName = quickMealName.trim();
     if (!trimmedName) {
+      playCheckPop(false);
       showToast('กรุณาพิมพ์ชื่ออาหารหรือของเสริมก่อนกดบันทึก', 'warning');
       return;
     }
@@ -245,6 +258,8 @@
     try {
       attachedPhoto = await compressFoodImage(file);
       portionScale = 1;
+      logMode = 'ai';
+      playCheckPop(true);
       vibrate(25);
     } catch (err) {
       aiError = err instanceof Error ? err.message : 'ไม่สามารถโหลดรูปภาพได้';
@@ -320,9 +335,12 @@
       mealPrompt = '';
       attachedPhoto = null;
       portionScale = 1;
+      playCheckPop(true);
       vibrate(35);
+      triggerXpBurst(`+${addedKcal} kcal`);
       showToast(`AI คำนวณเสร็จแล้ว (+${addedKcal} kcal)`, 'success');
     } catch (err) {
+      playCheckPop(false);
       aiError = err instanceof Error ? err.message : 'คำนวณอาหารไม่สำเร็จ';
     } finally {
       analyzingMeal = false;
@@ -344,6 +362,7 @@
       ai_entries: nextEntries,
       ai_tip: nextEntries.length === 0 ? '' : dayLog.ai_tip
     });
+    playCheckPop(false);
     showToast('ลบรายการอาหารแล้ว', 'info');
   }
 
@@ -360,6 +379,7 @@
       ai_entries: [],
       ai_tip: ''
     });
+    playCheckPop(false);
     showToast('ล้างรายการที่คำนวณวันนี้แล้ว', 'info');
   }
 
@@ -374,14 +394,48 @@
       scoops = 2;
     }
 
+    // If user already has logged meal entries and checks a meal item, add an offline meal entry
+    // so the calorie progress bar moves visibly instead of staying static.
+    const hasLoggedEntries = (dayLog.ai_entries?.length ?? 0) > 0;
+    if (!exists && hasLoggedEntries && item.id.startsWith('meal_')) {
+      const mealEntry: AiMealItem = {
+        name: item.label,
+        kcal: 550,
+        protein_g: 20,
+        carbs_g: 65,
+        fat_g: 16
+      };
+      const nextEntries = [...(dayLog.ai_entries ?? []), mealEntry];
+      const totals = sumEntries(nextEntries);
+      saveNutritionDay({
+        log_date: selectedDate,
+        checked_item_ids: nextIds,
+        gainer_scoops: scoops,
+        protein_snacks: snacksDraft,
+        estimated_kcal: totals.kcal,
+        estimated_protein_g: totals.protein_g,
+        estimated_carbs_g: totals.carbs_g,
+        estimated_fat_g: totals.fat_g,
+        ai_entries: nextEntries,
+        ai_tip: dayLog.ai_tip
+      });
+      playCheckPop(true);
+      vibrate(25);
+      triggerXpBurst('+15 XP');
+      showToast(`เช็ก "${item.label}" แล้ว (+550 kcal · +15 XP)`, 'success');
+      return;
+    }
+
     saveNutritionDay({
       log_date: selectedDate,
       checked_item_ids: nextIds,
       gainer_scoops: scoops,
       protein_snacks: snacksDraft
     });
+    playCheckPop(!exists);
     vibrate(25);
     if (!exists) {
+      triggerXpBurst('+15 XP');
       showToast(`เช็ก "${item.label}" แล้ว (+15 XP)`, 'success');
     } else {
       showToast(`เอาติ๊ก "${item.label}" ออกแล้ว`, 'info');
@@ -389,7 +443,10 @@
   }
 
   function changeScoops(delta: number) {
-    const nextScoops = Math.max(0, dayLog.gainer_scoops + delta);
+    const prevScoops = dayLog.gainer_scoops;
+    const nextScoops = Math.max(0, prevScoops + delta);
+    if (nextScoops === prevScoops) return;
+
     const gainerItem = $appState.checklist_items.find((i) => i.item_type === 'scoops');
     let nextIds = [...dayLog.checked_item_ids];
     if (gainerItem) {
@@ -400,13 +457,49 @@
       }
     }
 
-    saveNutritionDay({
-      log_date: selectedDate,
-      checked_item_ids: nextIds,
-      gainer_scoops: nextScoops,
-      protein_snacks: snacksDraft
-    });
+    // Keep calorie totals in sync when user already has logged meals today
+    if ((dayLog.ai_entries?.length ?? 0) > 0) {
+      const actualDelta = nextScoops - prevScoops;
+      let nextEntries = [...(dayLog.ai_entries ?? [])];
+      if (actualDelta > 0) {
+        nextEntries.push({
+          name: `เกนเนอร์ +${actualDelta} สกู๊ป`,
+          kcal: actualDelta * 550,
+          protein_g: actualDelta * 23,
+          carbs_g: actualDelta * 105,
+          fat_g: actualDelta * 3
+        });
+      } else {
+        const lastGainerIdx = nextEntries.findLastIndex((e) => e.name.includes('เกนเนอร์'));
+        if (lastGainerIdx >= 0) {
+          nextEntries = nextEntries.filter((_, idx) => idx !== lastGainerIdx);
+        }
+      }
+      const totals = sumEntries(nextEntries);
+      saveNutritionDay({
+        log_date: selectedDate,
+        checked_item_ids: nextIds,
+        gainer_scoops: nextScoops,
+        protein_snacks: snacksDraft,
+        estimated_kcal: totals.kcal,
+        estimated_protein_g: totals.protein_g,
+        estimated_carbs_g: totals.carbs_g,
+        estimated_fat_g: totals.fat_g,
+        ai_entries: nextEntries,
+        ai_tip: dayLog.ai_tip
+      });
+    } else {
+      saveNutritionDay({
+        log_date: selectedDate,
+        checked_item_ids: nextIds,
+        gainer_scoops: nextScoops,
+        protein_snacks: snacksDraft
+      });
+    }
+
+    playCheckPop(delta > 0);
     vibrate(20);
+    if (delta > 0) triggerXpBurst('+10 XP');
     showToast(`เกนเนอร์ ${nextScoops} สกู๊ป (~${nextScoops * 550} kcal)`, 'info');
   }
 
@@ -429,11 +522,13 @@
     ];
     updateChecklistItems(next);
     newItemLabel = '';
+    playCheckPop(true);
     showToast(`เพิ่มช่อง "${label}" ในเช็กลิสต์แล้ว`, 'success');
   }
 
   function removeChecklistItem(id: string) {
     updateChecklistItems($appState.checklist_items.filter((i) => i.id !== id));
+    playCheckPop(false);
     showToast('ลบรายการเช็กลิสต์แล้ว', 'info');
   }
 
@@ -448,6 +543,7 @@
 
   function submitWeight() {
     if (weightInput < 25 || weightInput > 250) {
+      playCheckPop(false);
       showToast('กรุณาใส่น้ำหนักระหว่าง 25–250 กก.', 'warning');
       return;
     }
@@ -458,7 +554,9 @@
     });
     weightNote = '';
     weightSavedMsg = `บันทึกน้ำหนัก ${Number(weightInput).toFixed(1)} กก. แล้ว`;
+    playCheckPop(true);
     vibrate(30);
+    triggerXpBurst('+25 XP');
     showToast(weightSavedMsg, 'success');
     setTimeout(() => (weightSavedMsg = ''), 2600);
   }
@@ -473,7 +571,7 @@
 </script>
 
 <div class="space-y-4 pb-28">
-  <!-- Smart Bulk Macro Dashboard + Gemini AI Food Scanner -->
+  <!-- Smart Bulk Macro Dashboard + Top Quick/AI Food Logger -->
   <section class="gb-card p-4">
     <div class="flex items-start justify-between gap-2">
       <div>
@@ -482,7 +580,7 @@
           <span>Smart Bulk (เป้า +{($appState.settings.bulk_surplus_kcal ?? 350)} kcal)</span>
         </div>
         <div class="mt-1.5 flex flex-wrap items-baseline gap-2">
-          <span class="text-3xl font-black tracking-tight tabular-nums text-white">
+          <span class="text-3xl font-black tracking-tight tabular-nums text-white transition-all">
             {intake.kcal.toLocaleString()}
           </span>
           <span class="text-xs font-medium tabular-nums text-zinc-400">
@@ -551,105 +649,192 @@
       </div>
     </div>
 
-    <!-- Gemini AI Input (Text + Photo Scanner) -->
+    <!-- Segmented Toggle: Quick Log vs AI Photo Scanner (right above the fold!) -->
     <div class="mt-4 border-t border-white/[0.08] pt-3.5">
-      <div class="flex items-center justify-between gap-2">
-        <label for="ai-meal-input" class="text-xs font-semibold text-zinc-200">
-          สแกนอาหารด้วย Gemini AI
-        </label>
-        <div class="flex shrink-0 items-center gap-2">
-          <label class="gb-btn-secondary flex items-center gap-1.5 px-3 text-xs text-cyan-300">
-            <Camera class="h-4 w-4" aria-hidden="true" />
-            <span>ถ่ายรูป</span>
-            <input
-              type="file"
-              accept="image/*"
-              capture="environment"
-              onchange={handlePhotoSelected}
-              class="hidden"
-            />
-          </label>
-          <label class="gb-btn-secondary flex items-center gap-1.5 px-3 text-xs text-zinc-200">
-            <ImagePlus class="h-4 w-4" aria-hidden="true" />
-            <span>อัลบั้ม</span>
-            <input
-              type="file"
-              accept="image/*"
-              onchange={handlePhotoSelected}
-              class="hidden"
-            />
-          </label>
-        </div>
-      </div>
-
-      {#if attachedPhoto}
-        <div class="gb-inset mt-3 flex items-center gap-3 border-cyan-500/30 p-2.5">
-          <div class="relative shrink-0">
-            <img
-              src={attachedPhoto.previewDataUrl}
-              alt="อาหารที่เลือก"
-              class="h-16 w-16 rounded-xl object-cover"
-            />
-            <button
-              type="button"
-              onclick={clearAttachedPhoto}
-              class="absolute -top-2 -right-2 flex h-7 w-7 items-center justify-center rounded-full bg-rose-500 text-white shadow-md"
-              aria-label="ลบรูปอาหารที่แนบ"
-            >
-              <X class="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-          </div>
-          <div class="flex-1 text-xs">
-            <div class="font-bold text-cyan-300">แนบรูปอาหารแล้ว</div>
-            <div class="mt-1.5 flex flex-wrap items-center gap-1.5">
-              <span class="text-[11px] text-zinc-400">สัดส่วน:</span>
-              {#each [0.5, 1, 1.5, 2] as sc}
-                <button
-                  type="button"
-                  onclick={() => (portionScale = sc)}
-                  class="min-h-[32px] rounded-lg px-2.5 text-xs font-bold tabular-nums transition {portionScale === sc
-                    ? 'bg-cyan-400 text-zinc-950'
-                    : 'bg-zinc-800 text-zinc-300'}"
-                >
-                  {sc}x
-                </button>
-              {/each}
-            </div>
-          </div>
-        </div>
-      {/if}
-
-      <div class="mt-2.5 flex gap-2">
-        <input
-          id="ai-meal-input"
-          type="text"
-          bind:value={mealPrompt}
-          onkeydown={(e) => e.key === 'Enter' && handleAnalyzeMeal()}
-          placeholder={attachedPhoto
-            ? 'โน้ตเพิ่ม เช่น ข้าวพิเศษ, ไข่ 2 ฟอง'
-            : 'พิมพ์เมนู เช่น ข้าวมันไก่ + ไข่ต้ม 2 ฟอง'}
-          class="min-h-[44px] flex-1 rounded-xl border border-white/10 bg-[#070709] px-3 py-2 text-sm text-white placeholder:text-zinc-500"
-        />
+      <div
+        role="tablist"
+        aria-label="วิธีบันทึกอาหาร"
+        class="grid grid-cols-2 gap-1.5 rounded-xl bg-[#070709] p-1 border border-white/[0.06]"
+      >
         <button
           type="button"
-          disabled={analyzingMeal || (!mealPrompt.trim() && !attachedPhoto)}
-          onclick={handleAnalyzeMeal}
-          class="gb-btn-primary flex shrink-0 items-center gap-1.5 px-4 text-xs disabled:opacity-45"
+          role="tab"
+          aria-selected={logMode === 'quick'}
+          onclick={() => (logMode = 'quick')}
+          class="flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition {logMode ===
+          'quick'
+            ? 'bg-emerald-500 text-zinc-950 shadow'
+            : 'text-zinc-400 hover:text-zinc-200'}"
         >
-          {#if analyzingMeal}
-            <Loader2 class="h-4 w-4 animate-spin" aria-hidden="true" />
-            <span>กำลังคิด...</span>
-          {:else}
-            <Sparkles class="h-4 w-4" aria-hidden="true" />
-            <span>คำนวณ</span>
-          {/if}
+          <Zap class="h-3.5 w-3.5" aria-hidden="true" />
+          <span>บันทึกมื้อด่วน</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={logMode === 'ai'}
+          onclick={() => (logMode = 'ai')}
+          class="flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition {logMode ===
+          'ai'
+            ? 'bg-cyan-400 text-zinc-950 shadow'
+            : 'text-zinc-400 hover:text-zinc-200'}"
+        >
+          <Camera class="h-3.5 w-3.5" aria-hidden="true" />
+          <span>ถ่ายรูป / AI</span>
         </button>
       </div>
 
-      {#if aiError}
-        <p role="alert" class="mt-2.5 rounded-xl border border-rose-500/30 bg-rose-500/15 px-3 py-2.5 text-xs text-rose-200">
-          {aiError}
-        </p>
+      {#if logMode === 'quick'}
+        <div class="mt-3 space-y-2.5" transition:slide={{ duration: 150 }}>
+          <div class="flex flex-wrap gap-1.5">
+            {#each QUICK_FOOD_PRESETS as preset (preset.label)}
+              <button
+                type="button"
+                onclick={() => addQuickMealEntry(preset.item, preset.markMealSlot)}
+                class="flex min-h-[38px] items-center gap-1.5 rounded-xl border border-white/[0.08] bg-[#1c1e24] px-3 py-1.5 text-xs font-semibold text-zinc-100 transition hover:border-emerald-500/45 hover:text-emerald-300 active:scale-95"
+              >
+                <Plus class="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                <span>{preset.label}</span>
+                <span class="text-[10px] tabular-nums text-zinc-400">{preset.badge}</span>
+              </button>
+            {/each}
+          </div>
+
+          <div class="flex gap-2">
+            <input
+              id="quick-meal-name"
+              type="text"
+              bind:value={quickMealName}
+              onkeydown={(e) => e.key === 'Enter' && submitQuickMealForm()}
+              placeholder="พิมพ์สิ่งที่กิน เช่น ข้าวผัดหมู 1 จาน..."
+              class="min-h-[44px] flex-1 rounded-xl border border-white/10 bg-[#070709] px-3 py-2 text-sm text-white placeholder:text-zinc-500"
+            />
+            <input
+              type="number"
+              inputmode="numeric"
+              bind:value={quickMealKcal}
+              onkeydown={(e) => e.key === 'Enter' && submitQuickMealForm()}
+              placeholder="kcal"
+              aria-label="แคลอรี่โดยประมาณ (ไม่ใส่ก็ได้)"
+              class="min-h-[44px] w-20 rounded-xl border border-white/10 bg-[#070709] px-2 py-2 text-center text-sm tabular-nums text-white placeholder:text-zinc-500"
+            />
+            <button
+              type="button"
+              onclick={submitQuickMealForm}
+              class="gb-btn-primary shrink-0 px-4 text-xs"
+            >
+              บันทึก
+            </button>
+          </div>
+
+          {#if quickSavedNotice}
+            <div class="flex items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-300">
+              <Check class="h-3.5 w-3.5 stroke-[3]" aria-hidden="true" />
+              <span>{quickSavedNotice}</span>
+            </div>
+          {/if}
+        </div>
+      {:else}
+        <div class="mt-3" transition:slide={{ duration: 150 }}>
+          <div class="flex items-center justify-between gap-2">
+            <label for="ai-meal-input" class="text-xs font-semibold text-zinc-200">
+              ถ่ายรูปอาหาร หรือพิมพ์เมนูให้ Gemini AI คำนวณ
+            </label>
+            <div class="flex shrink-0 items-center gap-2">
+              <label class="gb-btn-secondary flex items-center gap-1.5 px-3 text-xs text-cyan-300">
+                <Camera class="h-4 w-4" aria-hidden="true" />
+                <span>ถ่ายรูป</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onchange={handlePhotoSelected}
+                  class="hidden"
+                />
+              </label>
+              <label class="gb-btn-secondary flex items-center gap-1.5 px-3 text-xs text-zinc-200">
+                <ImagePlus class="h-4 w-4" aria-hidden="true" />
+                <span>อัลบั้ม</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onchange={handlePhotoSelected}
+                  class="hidden"
+                />
+              </label>
+            </div>
+          </div>
+
+          {#if attachedPhoto}
+            <div class="gb-inset mt-3 flex items-center gap-3 border-cyan-500/30 p-2.5">
+              <div class="relative shrink-0">
+                <img
+                  src={attachedPhoto.previewDataUrl}
+                  alt="อาหารที่เลือก"
+                  class="h-16 w-16 rounded-xl object-cover"
+                />
+                <button
+                  type="button"
+                  onclick={clearAttachedPhoto}
+                  class="absolute -top-2 -right-2 flex h-7 w-7 items-center justify-center rounded-full bg-rose-500 text-white shadow-md"
+                  aria-label="ลบรูปอาหารที่แนบ"
+                >
+                  <X class="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+              <div class="flex-1 text-xs">
+                <div class="font-bold text-cyan-300">แนบรูปอาหารแล้ว</div>
+                <div class="mt-1.5 flex flex-wrap items-center gap-1.5">
+                  <span class="text-[11px] text-zinc-400">สัดส่วน:</span>
+                  {#each [0.5, 1, 1.5, 2] as sc}
+                    <button
+                      type="button"
+                      onclick={() => (portionScale = sc)}
+                      class="min-h-[32px] rounded-lg px-2.5 text-xs font-bold tabular-nums transition {portionScale === sc
+                        ? 'bg-cyan-400 text-zinc-950'
+                        : 'bg-zinc-800 text-zinc-300'}"
+                    >
+                      {sc}x
+                    </button>
+                  {/each}
+                </div>
+              </div>
+            </div>
+          {/if}
+
+          <div class="mt-2.5 flex gap-2">
+            <input
+              id="ai-meal-input"
+              type="text"
+              bind:value={mealPrompt}
+              onkeydown={(e) => e.key === 'Enter' && handleAnalyzeMeal()}
+              placeholder={attachedPhoto
+                ? 'โน้ตเพิ่ม เช่น ข้าวพิเศษ, ไข่ 2 ฟอง'
+                : 'เช่น ข้าวมันไก่ + ไข่ต้ม 2 ฟอง'}
+              class="min-h-[44px] flex-1 rounded-xl border border-white/10 bg-[#070709] px-3 py-2 text-sm text-white placeholder:text-zinc-500"
+            />
+            <button
+              type="button"
+              disabled={analyzingMeal || (!mealPrompt.trim() && !attachedPhoto)}
+              onclick={handleAnalyzeMeal}
+              class="gb-btn-primary flex shrink-0 items-center gap-1.5 px-4 text-xs disabled:opacity-45"
+            >
+              {#if analyzingMeal}
+                <Loader2 class="h-4 w-4 animate-spin" aria-hidden="true" />
+                <span>กำลังคิด...</span>
+              {:else}
+                <Sparkles class="h-4 w-4" aria-hidden="true" />
+                <span>คำนวณ</span>
+              {/if}
+            </button>
+          </div>
+
+          {#if aiError}
+            <p role="alert" class="mt-2.5 rounded-xl border border-rose-500/30 bg-rose-500/15 px-3 py-2.5 text-xs text-rose-200">
+              {aiError}
+            </p>
+          {/if}
+        </div>
       {/if}
 
       {#if (dayLog.ai_entries?.length ?? 0) > 0}
@@ -681,7 +866,7 @@
                   <button
                     type="button"
                     onclick={() => removeSingleEntry(idx)}
-                    class="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-rose-500/15 hover:text-rose-300"
+                    class="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-400 hover:bg-rose-500/15 hover:text-rose-300"
                     aria-label={`ลบรายการ ${item.name}`}
                   >
                     <X class="h-3.5 w-3.5" aria-hidden="true" />
@@ -700,7 +885,7 @@
     </div>
   </section>
 
-  <!-- Daily Bulk Checklist + Quick Meal Log -->
+  <!-- Daily Bulk Checklist -->
   <section class="gb-card p-4">
     <div class="flex items-center justify-between gap-2">
       <div class="flex items-center gap-2.5">
@@ -752,7 +937,7 @@
           >
             <div
               class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition {checked
-                ? 'border-emerald-400 bg-emerald-500 text-zinc-950'
+                ? 'border-emerald-400 bg-emerald-500 text-zinc-950 scale-105'
                 : 'border-zinc-600 bg-zinc-900 text-transparent'}"
             >
               <Check class="h-4 w-4 stroke-[3]" aria-hidden="true" />
@@ -816,59 +1001,6 @@
         </button>
       </div>
     {/if}
-
-    <!-- Instant Offline-Safe Meal & Snack Logger -->
-    <div class="mt-4 border-t border-white/[0.08] pt-3.5">
-      <div class="flex items-center justify-between">
-        <label for="quick-meal-name" class="text-xs font-semibold text-zinc-200">
-          บันทึกมื้ออาหาร / ของเสริมด่วน (ไม่ง้อ AI)
-        </label>
-        <span class="text-[11px] text-zinc-400">กดปุ๊บคำนวณแคลทันที</span>
-      </div>
-
-      <div class="mt-2 flex flex-wrap gap-2">
-        {#each QUICK_FOOD_PRESETS as preset (preset.label)}
-          <button
-            type="button"
-            onclick={() => addQuickMealEntry(preset.item, preset.markMealSlot)}
-            class="min-h-[36px] rounded-xl border border-white/[0.08] bg-[#1c1e24] px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-emerald-500/40 hover:text-emerald-300 active:scale-95"
-          >
-            + {preset.label}
-          </button>
-        {/each}
-      </div>
-
-      <div class="mt-2.5 flex gap-2">
-        <input
-          id="quick-meal-name"
-          type="text"
-          bind:value={quickMealName}
-          onkeydown={(e) => e.key === 'Enter' && submitQuickMealForm()}
-          placeholder="เช่น ข้าวผัดหมู, ข้าวไข่เจียว..."
-          class="min-h-[44px] flex-1 rounded-xl border border-white/10 bg-[#070709] px-3 py-2 text-sm text-white placeholder:text-zinc-500"
-        />
-        <input
-          type="number"
-          inputmode="numeric"
-          bind:value={quickMealKcal}
-          onkeydown={(e) => e.key === 'Enter' && submitQuickMealForm()}
-          placeholder="kcal"
-          aria-label="แคลอรี่โดยประมาณ (ไม่ใส่ก็ได้)"
-          class="min-h-[44px] w-20 rounded-xl border border-white/10 bg-[#070709] px-2.5 py-2 text-center text-sm tabular-nums text-white placeholder:text-zinc-500"
-        />
-        <button
-          type="button"
-          onclick={submitQuickMealForm}
-          class="gb-btn-primary shrink-0 px-4 text-xs"
-        >
-          บันทึก
-        </button>
-      </div>
-
-      {#if quickSavedNotice}
-        <p class="mt-2 text-xs font-semibold text-emerald-400">{quickSavedNotice}</p>
-      {/if}
-    </div>
   </section>
 
   <!-- Body Weight Log Card -->

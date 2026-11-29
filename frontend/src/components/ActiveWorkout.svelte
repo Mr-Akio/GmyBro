@@ -20,8 +20,10 @@
   } from 'lucide-svelte';
   import {
     playCelebrationFanfare,
+    playCheckPop,
     playTick,
     playTimerDone,
+    setSoundMuted,
     vibrate,
     WakeLockController
   } from '../lib/audio';
@@ -36,11 +38,13 @@
   import { computeGameSummary } from '../lib/gamification';
   import { evaluateProgression } from '../lib/progression';
   import {
+    activeTab,
     appState,
     bumpExerciseTargetMax,
     markDayCelebrated,
     saveWorkoutLog,
     showToast,
+    triggerXpBurst,
     upgradeExerciseTier
   } from '../lib/store';
   import type { Exercise, FatigueRating, SetLogEntry, SplitKey, WorkoutLog } from '../lib/types';
@@ -259,14 +263,28 @@
     sets[setIdx].completed = nextDone;
     draftSets = { ...draftSets, [ex.id]: sets };
 
+    playCheckPop(nextDone);
     if (nextDone) {
       vibrate(35);
+      triggerXpBurst('+10 XP');
       startRestTimer($appState.settings.default_rest_seconds || 90);
       if (sets.every((s) => s.completed)) {
         showToast(`จบครบ ${sets.length} เซตท่า ${ex.name_en} แล้ว!`, 'success');
       }
     }
     persistExerciseDraft(ex, sets, getFatigue(ex));
+  }
+
+  let highlightedExId = $state<string | null>(null);
+  function jumpToNextPendingExercise() {
+    if (!nextPending) return;
+    const el = document.getElementById(`ex-${nextPending.exercise.id}`);
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    highlightedExId = nextPending.exercise.id;
+    playCheckPop(true);
+    setTimeout(() => {
+      if (highlightedExId === nextPending.exercise.id) highlightedExId = null;
+    }, 1300);
   }
 
   function setFatigueRating(ex: Exercise, fatigue: FatigueRating) {
@@ -320,6 +338,21 @@
     splitExercises.length > 0 ? Math.round((completedCount / splitExercises.length) * 100) : 0
   );
 
+  const nextPending = $derived.by(() => {
+    for (const ex of splitExercises) {
+      const sets = getSets(ex);
+      const nextSet = sets.find((s) => !s.completed);
+      if (nextSet) {
+        return { exercise: ex, setNumber: nextSet.set_number };
+      }
+    }
+    return null;
+  });
+
+  const claimableQuests = $derived(
+    game.dailyQuests.filter((q) => q.completed && !q.claimed).length
+  );
+
   function formatMMSS(sec: number): string {
     const m = Math.floor(sec / 60);
     const s = sec % 60;
@@ -331,16 +364,25 @@
   <!-- Compact Mascot + Daily Quest Cheer Bar -->
   <button
     type="button"
-    onclick={() => (questsOpen = true)}
+    onclick={() => {
+      playCheckPop(true);
+      questsOpen = true;
+    }}
     class="gb-card flex w-full items-center gap-3 px-3.5 py-3 text-left transition hover:border-white/15 active:scale-[0.99]"
   >
     <BroMascot mood={game.mascotMood} size={44} />
     <div class="min-w-0 flex-1">
       <div class="flex items-center justify-between gap-2 text-xs font-bold text-emerald-400">
         <span>Lv.{game.level} {game.rankTitle}</span>
-        <span class="rounded-md bg-amber-500/15 px-2 py-0.5 text-[11px] tabular-nums text-amber-300">
-          ภารกิจ {game.questsCompletedCount}/3
-        </span>
+        {#if claimableQuests > 0}
+          <span class="animate-pulse rounded-md bg-amber-400 px-2 py-0.5 text-[11px] font-black text-zinc-950">
+            รับรางวัลได้ ({claimableQuests})
+          </span>
+        {:else}
+          <span class="rounded-md bg-amber-500/15 px-2 py-0.5 text-[11px] tabular-nums text-amber-300">
+            ภารกิจ {game.questsCompletedCount}/3 · แตะดู
+          </span>
+        {/if}
       </div>
       <p class="mt-0.5 truncate text-xs text-zinc-200">{game.mascotMessage}</p>
     </div>
@@ -396,8 +438,8 @@
     </div>
 
     {#if activeSplit !== 'rest'}
-      <!-- Progress Strip -->
-      <div class="mt-3.5 space-y-1.5 border-t border-white/[0.08] pt-3">
+      <!-- Progress Strip + Next Set Focus Jump -->
+      <div class="mt-3.5 space-y-2 border-t border-white/[0.08] pt-3">
         <div class="flex items-center justify-between text-xs">
           <span class="text-zinc-300">ความคืบหน้าวันนี้</span>
           <span class="font-bold tabular-nums text-emerald-400">
@@ -410,6 +452,18 @@
             style={`width: ${sessionPct}%`}
           ></div>
         </div>
+        {#if nextPending}
+          <button
+            type="button"
+            onclick={jumpToNextPendingExercise}
+            class="flex min-h-[38px] w-full items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-left text-xs transition hover:bg-emerald-500/15 active:scale-[0.99]"
+          >
+            <span class="truncate font-semibold text-emerald-200">
+              ถัดไป: {nextPending.exercise.name_en} (เซต {nextPending.setNumber})
+            </span>
+            <span class="shrink-0 font-bold text-emerald-400">ไปที่ท่านี้ →</span>
+          </button>
+        {/if}
       </div>
 
       <!-- Tool Row -->
@@ -453,7 +507,11 @@
 
         <button
           type="button"
-          onclick={() => (soundEnabled = !soundEnabled)}
+          onclick={() => {
+            soundEnabled = !soundEnabled;
+            setSoundMuted(!soundEnabled);
+            showToast(soundEnabled ? 'เปิดเสียงเอฟเฟกต์แล้ว' : 'ปิดเสียงเอฟเฟกต์แล้ว', 'info');
+          }}
           class="flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-[#1c1e24] text-zinc-300 active:scale-95"
           aria-label={soundEnabled ? 'ปิดเสียงนับเวลา' : 'เปิดเสียงนับเวลา'}
         >
@@ -580,6 +638,13 @@
         กล้ามเนื้อโตตอนพักและตอนกินถึง อย่าลืมบันทึกข้าว 3 มื้อ + เกนเนอร์ในแท็บ "สาย Bulk"
       </p>
       <div class="mt-5 flex flex-wrap justify-center gap-2">
+        <button
+          type="button"
+          onclick={() => activeTab.set('bulk')}
+          class="gb-btn-primary px-4 text-xs"
+        >
+          ไปบันทึกอาหารสาย Bulk
+        </button>
         {#each programSplits.slice(0, 2) as sp (sp.key)}
           <button
             type="button"
@@ -603,9 +668,12 @@
         {@const allDone = sets.length > 0 && sets.every((s) => s.completed)}
 
         <article
-          class="gb-card p-4 transition {allDone
+          id={`ex-${ex.id}`}
+          class="gb-card p-4 transition duration-300 {allDone
             ? 'border-emerald-500/45 bg-[#0e1915]'
-            : ''}"
+            : highlightedExId === ex.id
+              ? 'border-cyan-400 ring-2 ring-cyan-400/35'
+              : ''}"
         >
           <div class="flex items-start justify-between gap-2.5">
             <div class="min-w-0">

@@ -53,6 +53,29 @@ export const syncStatus = writable<{
   message: string;
 }>({ state: 'idle', message: '' });
 
+export type AppTabKey = 'workout' | 'bulk' | 'stats' | 'routines';
+export const activeTab = writable<AppTabKey>('workout');
+export const soundEnabledStore = writable<boolean>(true);
+
+export interface XpBurst {
+  id: number;
+  label: string;
+}
+
+export const xpBurst = writable<XpBurst | null>(null);
+let xpTimer: ReturnType<typeof setTimeout> | null = null;
+let xpSeq = 0;
+
+export function triggerXpBurst(label: string): void {
+  xpSeq += 1;
+  const id = xpSeq;
+  xpBurst.set({ id, label });
+  if (xpTimer) clearTimeout(xpTimer);
+  xpTimer = setTimeout(() => {
+    xpBurst.update((curr) => (curr?.id === id ? null : curr));
+  }, 1400);
+}
+
 export interface ToastNotice {
   id: number;
   message: string;
