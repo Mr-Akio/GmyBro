@@ -177,6 +177,14 @@ pub async fn sync_all(
     }
 
     if let Some(items) = payload.checklist_items {
+        let keep_ids: Vec<String> = items.iter().map(|i| i.id.clone()).collect();
+        sqlx::query(
+            "UPDATE nutrition_checklist_items SET active = FALSE, updated_at = NOW() WHERE NOT (id = ANY($1))",
+        )
+        .bind(&keep_ids)
+        .execute(&mut *tx)
+        .await?;
+
         for item in items {
             sqlx::query(
                 r#"

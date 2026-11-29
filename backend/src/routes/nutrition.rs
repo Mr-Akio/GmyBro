@@ -141,6 +141,14 @@ pub async fn update_checklist_items(
     State(state): State<AppState>,
     Json(payload): Json<UpdateChecklistItemsRequest>,
 ) -> Result<Json<Vec<NutritionChecklistItem>>, AppError> {
+    let keep_ids: Vec<String> = payload.items.iter().map(|i| i.id.clone()).collect();
+    sqlx::query(
+        "UPDATE nutrition_checklist_items SET active = FALSE, updated_at = NOW() WHERE NOT (id = ANY($1))",
+    )
+    .bind(&keep_ids)
+    .execute(&state.pool)
+    .await?;
+
     for item in payload.items {
         if item.item_type != "boolean" && item.item_type != "scoops" {
             return Err(AppError::BadRequest("Invalid item_type".to_string()));

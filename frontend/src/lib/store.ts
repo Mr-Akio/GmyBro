@@ -1,5 +1,6 @@
 import { writable, get } from 'svelte/store';
 import { syncWithServer } from './api';
+import { buildChecklistFromAiProteinList } from './calculators';
 import { createDemoData, createInitialState } from './seed';
 import type {
   AiMealItem,
@@ -259,7 +260,8 @@ export function deleteExercise(exerciseId: string): void {
 export function applyAiPlan(
   settingsPatch: AppSettings,
   splits: ProgramSplit[],
-  exercises: Exercise[]
+  exercises: Exercise[],
+  proteinList?: string[]
 ): void {
   const now = new Date().toISOString();
   mutate((s) => ({
@@ -273,7 +275,19 @@ export function applyAiPlan(
       ...ex,
       sort_order: ex.sort_order || idx + 1,
       updated_at: now
-    }))
+    })),
+    checklist_items:
+      proteinList && proteinList.length > 0
+        ? buildChecklistFromAiProteinList(proteinList)
+        : s.checklist_items
+  }));
+}
+
+export function applyAiProteinChecklist(proteinList: string[]): void {
+  if (!proteinList || proteinList.length === 0) return;
+  mutate((s) => ({
+    ...s,
+    checklist_items: buildChecklistFromAiProteinList(proteinList)
   }));
 }
 

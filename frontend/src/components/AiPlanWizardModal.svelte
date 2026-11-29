@@ -6,7 +6,7 @@
     type RecommendPlanResponse
   } from '../lib/api';
   import { vibrate } from '../lib/audio';
-  import { appState, applyAiPlan } from '../lib/store';
+  import { appState, applyAiPlan, applyAiProteinChecklist } from '../lib/store';
 
   interface Props {
     open: boolean;
@@ -60,6 +60,8 @@
   let loading = $state(false);
   let errorMsg = $state('');
   let result = $state<RecommendPlanResponse | null>(null);
+  let syncProteinChecklist = $state(true);
+  let checklistAppliedNotice = $state('');
 
   $effect(() => {
     if (open) {
@@ -99,9 +101,18 @@
     }
   }
 
+  function handleApplyChecklistOnly() {
+    if (!result?.nutrition_plan.protein_list?.length) return;
+    applyAiProteinChecklist(result.nutrition_plan.protein_list);
+    vibrate(30);
+    checklistAppliedNotice = 'อัปเดตเช็กลิสต์สาย Bulk แล้ว!';
+    setTimeout(() => (checklistAppliedNotice = ''), 2500);
+  }
+
   function handleApplyPlan() {
     if (!result) return;
-    applyAiPlan(result.settings_patch, result.splits ?? [], result.exercises ?? []);
+    const proteinList = syncProteinChecklist ? result.nutrition_plan.protein_list : undefined;
+    applyAiPlan(result.settings_patch, result.splits ?? [], result.exercises ?? [], proteinList);
     vibrate([40, 60, 40]);
     onapplied?.(result.splits?.[0]?.key);
     onclose();
@@ -380,6 +391,23 @@
                     <li>• {pItem}</li>
                   {/each}
                 </ul>
+                <div class="mt-2.5 flex items-center justify-between gap-2 rounded-lg bg-zinc-900 px-2.5 py-2">
+                  <label class="flex cursor-pointer items-center gap-2 text-[11px] font-medium text-emerald-300">
+                    <input
+                      type="checkbox"
+                      bind:checked={syncProteinChecklist}
+                      class="h-4 w-4 rounded accent-emerald-500"
+                    />
+                    <span>สร้างเป็นเช็กลิสต์ใน "สาย Bulk" อัตโนมัติ</span>
+                  </label>
+                  <button
+                    type="button"
+                    onclick={handleApplyChecklistOnly}
+                    class="shrink-0 rounded-md bg-zinc-800 px-2 py-1 text-[10px] font-semibold text-cyan-300 hover:bg-zinc-700"
+                  >
+                    {checklistAppliedNotice ? checklistAppliedNotice : 'อัปเดตเฉพาะเช็กลิสต์'}
+                  </button>
+                </div>
               {/if}
             </div>
 

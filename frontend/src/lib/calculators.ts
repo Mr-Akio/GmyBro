@@ -1,4 +1,4 @@
-import type { AppSettings, NutritionLog, WeightLog } from './types';
+import type { AppSettings, NutritionChecklistItem, NutritionLog, WeightLog } from './types';
 
 export interface BulkTargets {
   bmr: number;
@@ -146,4 +146,55 @@ export function calculateBackpackKg(
 ): number {
   const total = emptyBagKg + Math.max(0, bottles600ml) * 0.6 + Math.max(0, bottles1500ml) * 1.5;
   return Number(total.toFixed(1));
+}
+
+/**
+ * Converts AI-recommended daily protein items into Daily Bulk Checklist items while
+ * preserving the 3 core meal IDs (meal_breakfast/lunch/dinner) and scoop-tracked 'gainer'.
+ */
+export function buildChecklistFromAiProteinList(proteinList: string[]): NutritionChecklistItem[] {
+  const baseMeals: NutritionChecklistItem[] = [
+    { id: 'meal_breakfast', label: 'กินข้าวเช้า', item_type: 'boolean', sort_order: 1, active: true },
+    { id: 'meal_lunch', label: 'กินข้าวเที่ยง', item_type: 'boolean', sort_order: 2, active: true },
+    { id: 'meal_dinner', label: 'กินข้าวเย็น', item_type: 'boolean', sort_order: 3, active: true }
+  ];
+
+  const extras: NutritionChecklistItem[] = [];
+  let hasGainerSlot = false;
+  let order = 4;
+
+  for (const raw of proteinList) {
+    const label = raw.trim();
+    if (!label) continue;
+    const lower = label.toLowerCase();
+    const isShake =
+      lower.includes('เกนเนอร์') ||
+      lower.includes('gainer') ||
+      lower.includes('baam') ||
+      lower.includes('เวย์') ||
+      lower.includes('whey') ||
+      lower.includes('สกู๊ป') ||
+      lower.includes('scoop');
+
+    if (isShake && !hasGainerSlot) {
+      hasGainerSlot = true;
+      extras.push({
+        id: 'gainer',
+        label,
+        item_type: 'scoops',
+        sort_order: order++,
+        active: true
+      });
+    } else {
+      extras.push({
+        id: `ai_prot_${extras.length + 1}`,
+        label,
+        item_type: 'boolean',
+        sort_order: order++,
+        active: true
+      });
+    }
+  }
+
+  return [...baseMeals, ...extras];
 }
