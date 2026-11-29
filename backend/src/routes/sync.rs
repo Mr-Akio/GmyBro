@@ -136,9 +136,9 @@ pub async fn sync_all(
                 INSERT INTO exercises (
                     id, split_key, sort_order, name_en, name_th, muscle_group,
                     metric_type, per_side, target_sets, target_min, target_max,
-                    tiers, current_tier_index, notes, active, updated_at
+                    tiers, current_tier_index, notes, video_url, active, updated_at
                 )
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, TRUE, NOW())
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, TRUE, NOW())
                 ON CONFLICT (id) DO UPDATE SET
                     split_key = EXCLUDED.split_key,
                     sort_order = EXCLUDED.sort_order,
@@ -153,6 +153,7 @@ pub async fn sync_all(
                     tiers = EXCLUDED.tiers,
                     current_tier_index = EXCLUDED.current_tier_index,
                     notes = EXCLUDED.notes,
+                    video_url = EXCLUDED.video_url,
                     active = TRUE,
                     updated_at = NOW()
                 "#,
@@ -171,6 +172,7 @@ pub async fn sync_all(
             .bind(json!(ex.tiers))
             .bind(ex.current_tier_index)
             .bind(ex.notes)
+            .bind(ex.video_url)
             .execute(&mut *tx)
             .await?;
         }

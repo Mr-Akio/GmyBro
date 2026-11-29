@@ -9,6 +9,7 @@
     Flame,
     Minus,
     Play,
+    PlayCircle,
     Plus,
     RotateCcw,
     Sparkles,
@@ -35,6 +36,7 @@
   } from '../lib/store';
   import type { Exercise, FatigueRating, SetLogEntry, SplitKey, WorkoutLog } from '../lib/types';
   import AiPlanWizardModal from './AiPlanWizardModal.svelte';
+  import ExerciseFormModal from './ExerciseFormModal.svelte';
 
   const today = formatLocalDate();
   const programSplits = $derived(getActiveSplits($appState.settings.program_splits));
@@ -44,6 +46,7 @@
   let showRules = $state(false);
   let soundEnabled = $state(true);
   let aiWizardOpen = $state(false);
+  let formModalExercise = $state<Exercise | null>(null);
 
   // Screen Wake Lock
   const wakeLock = new WakeLockController();
@@ -541,6 +544,14 @@
                 <span class="rounded-lg bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
                   Tier {ex.current_tier_index + 1}/{ex.tiers.length}
                 </span>
+                <button
+                  type="button"
+                  onclick={() => (formModalExercise = ex)}
+                  class="flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/15 px-2 py-0.5 text-[11px] font-semibold text-rose-200 active:scale-95"
+                >
+                  <PlayCircle class="h-3 w-3 text-rose-400" />
+                  คลิป / วิธีทำ
+                </button>
               </div>
               <h2 class="mt-1.5 text-lg font-bold text-white">
                 {ex.name_en} <span class="text-sm font-normal text-zinc-400">({ex.name_th})</span>
@@ -761,4 +772,9 @@
     draftFatigue = {};
     activeSplit = firstSplitKey ?? programSplits[0]?.key ?? 'rest';
   }}
+/>
+
+<ExerciseFormModal
+  exercise={formModalExercise}
+  onclose={() => (formModalExercise = null)}
 />

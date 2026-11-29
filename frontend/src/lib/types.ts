@@ -41,6 +41,7 @@ export interface Exercise {
   tiers: string[];
   current_tier_index: number;
   notes: string;
+  video_url?: string;
   updated_at?: string;
 }
 

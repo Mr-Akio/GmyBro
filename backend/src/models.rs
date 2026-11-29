@@ -52,6 +52,8 @@ pub struct ExerciseRow {
     pub tiers: serde_json::Value,
     pub current_tier_index: i32,
     pub notes: String,
+    #[serde(default)]
+    pub video_url: String,
     pub updated_at: DateTime<Utc>,
 }
 
@@ -71,6 +73,8 @@ pub struct ExerciseDto {
     pub tiers: Vec<String>,
     pub current_tier_index: i32,
     pub notes: String,
+    #[serde(default)]
+    pub video_url: String,
     pub updated_at: DateTime<Utc>,
 }
 
@@ -92,6 +96,7 @@ impl From<ExerciseRow> for ExerciseDto {
             tiers,
             current_tier_index: r.current_tier_index,
             notes: r.notes,
+            video_url: r.video_url,
             updated_at: r.updated_at,
         }
     }

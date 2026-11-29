@@ -323,6 +323,12 @@
                 placeholder="โน้ตฟอร์มการเล่น..."
                 class="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-2 text-white"
               />
+              <input
+                type="url"
+                bind:value={draftEx.video_url}
+                placeholder="ลิงก์คลิป YouTube (ถ้ามี เช่น https://youtu.be/...)"
+                class="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-2 text-white"
+              />
               <div class="flex justify-end gap-2">
                 <button
                   type="button"
