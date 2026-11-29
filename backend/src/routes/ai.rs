@@ -5,7 +5,7 @@ use serde_json::json;
 use crate::{
     auth::AuthUser,
     error::AppError,
-    models::{AiMealItem, ProgramSplit},
+    models::{deserialize_rounded_i32, AiMealItem, ProgramSplit},
     AppState,
 };
 
@@ -24,12 +24,19 @@ pub struct AnalyzeMealRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AnalyzeMealResponse {
     pub items: Vec<AiMealItem>,
+    #[serde(default, deserialize_with = "deserialize_rounded_i32")]
     pub total_kcal: i32,
+    #[serde(default, deserialize_with = "deserialize_rounded_i32")]
     pub total_protein_g: i32,
+    #[serde(default, deserialize_with = "deserialize_rounded_i32")]
     pub total_carbs_g: i32,
+    #[serde(default, deserialize_with = "deserialize_rounded_i32")]
     pub total_fat_g: i32,
+    #[serde(default)]
     pub matched_checklist_ids: Vec<String>,
+    #[serde(default, deserialize_with = "deserialize_rounded_i32")]
     pub gainer_scoops_delta: i32,
+    #[serde(default)]
     pub bulk_tip: String,
 }
 
@@ -150,16 +157,21 @@ pub struct RecommendPlanRequest {
 pub struct RecommendedExercise {
     pub id: String,
     pub split_key: String,
+    #[serde(default, deserialize_with = "deserialize_rounded_i32")]
     pub sort_order: i32,
     pub name_en: String,
     pub name_th: String,
     pub muscle_group: String,
     pub metric_type: String,
     pub per_side: bool,
+    #[serde(default, deserialize_with = "deserialize_rounded_i32")]
     pub target_sets: i32,
+    #[serde(default, deserialize_with = "deserialize_rounded_i32")]
     pub target_min: i32,
+    #[serde(default, deserialize_with = "deserialize_rounded_i32")]
     pub target_max: i32,
     pub tiers: Vec<String>,
+    #[serde(default, deserialize_with = "deserialize_rounded_i32")]
     pub current_tier_index: i32,
     pub notes: String,
 }
@@ -191,10 +203,15 @@ pub struct RecommendPlanResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NutritionRecommendation {
+    #[serde(default, deserialize_with = "deserialize_rounded_i32")]
     pub daily_kcal: i32,
+    #[serde(default, deserialize_with = "deserialize_rounded_i32")]
     pub protein_g: i32,
+    #[serde(default, deserialize_with = "deserialize_rounded_i32")]
     pub carbs_g: i32,
+    #[serde(default, deserialize_with = "deserialize_rounded_i32")]
     pub fat_g: i32,
+    #[serde(default, deserialize_with = "deserialize_rounded_i32")]
     pub surplus_kcal: i32,
     pub meal_advice: String,
     #[serde(default)]
@@ -206,11 +223,14 @@ pub struct RecommendedSettingsPatch {
     pub start_weight: f64,
     pub target_weight_min: f64,
     pub target_weight_max: f64,
+    #[serde(default, deserialize_with = "deserialize_rounded_i32")]
     pub default_rest_seconds: i32,
     pub height_cm: f64,
+    #[serde(default, deserialize_with = "deserialize_rounded_i32")]
     pub age: i32,
     pub sex: String,
     pub activity_multiplier: f64,
+    #[serde(default, deserialize_with = "deserialize_rounded_i32")]
     pub bulk_surplus_kcal: i32,
     pub protein_per_kg: f64,
 }
@@ -970,5 +990,38 @@ mod tests {
         assert_eq!(plan.splits.len(), 1);
         assert_eq!(plan.references.len(), 1);
         assert_eq!(plan.exercises.len(), 1);
+    }
+
+    #[test]
+    fn parses_meal_json_with_floating_point_macros() {
+        let sample = r#"```json
+        {
+          "items": [
+            {
+              "name": "ข้าวสวย + ผัดผัก",
+              "kcal": 540.2,
+              "protein_g": 18.6,
+              "carbs_g": 82.4,
+              "fat_g": 0.5
+            }
+          ],
+          "total_kcal": 540.2,
+          "total_protein_g": 18.6,
+          "total_carbs_g": 82.4,
+          "total_fat_g": 0.5,
+          "matched_checklist_ids": ["lunch"],
+          "gainer_scoops_delta": 0.5,
+          "bulk_tip": "เพิ่มไขมันดีหรือโปรตีนอีกนิด"
+        }
+        ```"#;
+
+        let meal = parse_meal_json(sample).expect("parse meal json with floats");
+        assert_eq!(meal.items.len(), 1);
+        assert_eq!(meal.items[0].kcal, 540);
+        assert_eq!(meal.items[0].protein_g, 19);
+        assert_eq!(meal.items[0].carbs_g, 82);
+        assert_eq!(meal.items[0].fat_g, 1);
+        assert_eq!(meal.total_fat_g, 1);
+        assert_eq!(meal.gainer_scoops_delta, 1);
     }
 }

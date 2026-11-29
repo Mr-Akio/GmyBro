@@ -1,6 +1,50 @@
 use chrono::{DateTime, Datelike, NaiveDate, Utc, Weekday};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 use sqlx::FromRow;
+
+/// Deserializes numeric JSON values (integers, floats, numeric strings, or null)
+/// into a rounded `i32` so minor fractional estimates from AI models do not fail parsing.
+pub fn deserialize_rounded_i32<'de, D>(deserializer: D) -> Result<i32, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = Value::deserialize(deserializer)?;
+    match value {
+        Value::Null => Ok(0),
+        Value::Number(num) => {
+            if let Some(i) = num.as_i64() {
+                return i32::try_from(i)
+                    .map_err(|_| serde::de::Error::custom(format!("integer out of i32 range: {i}")));
+            }
+            if let Some(f) = num.as_f64() {
+                if !f.is_finite() {
+                    return Err(serde::de::Error::custom("non-finite float for i32"));
+                }
+                let rounded = f.round();
+                if rounded < i32::MIN as f64 || rounded > i32::MAX as f64 {
+                    return Err(serde::de::Error::custom(format!("float out of i32 range: {f}")));
+                }
+                return Ok(rounded as i32);
+            }
+            Err(serde::de::Error::custom(format!("invalid number for i32: {num}")))
+        }
+        Value::String(s) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                return Ok(0);
+            }
+            let parsed = trimmed
+                .parse::<f64>()
+                .map_err(|e| serde::de::Error::custom(format!("invalid numeric string `{trimmed}`: {e}")))?;
+            if !parsed.is_finite() {
+                return Err(serde::de::Error::custom("non-finite numeric string for i32"));
+            }
+            Ok(parsed.round() as i32)
+        }
+        other => Err(serde::de::Error::custom(format!("expected number or numeric string for i32, got {other}"))),
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProgramSplit {
@@ -163,9 +207,13 @@ pub struct NutritionChecklistItem {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AiMealItem {
     pub name: String,
+    #[serde(default, deserialize_with = "deserialize_rounded_i32")]
     pub kcal: i32,
+    #[serde(default, deserialize_with = "deserialize_rounded_i32")]
     pub protein_g: i32,
+    #[serde(default, deserialize_with = "deserialize_rounded_i32")]
     pub carbs_g: i32,
+    #[serde(default, deserialize_with = "deserialize_rounded_i32")]
     pub fat_g: i32,
 }
 
