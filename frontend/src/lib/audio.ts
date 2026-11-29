@@ -54,6 +54,21 @@ export function playTimerDone(): void {
   vibrate([120, 80, 160]);
 }
 
+export function playQuestReward(): void {
+  playTone(659, 90, 0.2, 'triangle');
+  setTimeout(() => playTone(880, 110, 0.22, 'triangle'), 95);
+  setTimeout(() => playTone(1318, 180, 0.24, 'sine'), 200);
+  vibrate(35);
+}
+
+export function playCelebrationFanfare(): void {
+  const notes = [523, 659, 784, 1046];
+  notes.forEach((freq, idx) => {
+    setTimeout(() => playTone(freq, idx === notes.length - 1 ? 320 : 110, 0.24, 'triangle'), idx * 110);
+  });
+  vibrate([60, 40, 60, 40, 140]);
+}
+
 export function vibrate(pattern: number | number[] = 40): void {
   if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
     try {

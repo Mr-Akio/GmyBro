@@ -12,6 +12,14 @@ export interface ProgramSplit {
   weekdays: number[]; // 0=Sun .. 6=Sat
 }
 
+export interface GameState {
+  streak_freezes: number;
+  frozen_dates: string[];
+  gems_spent: number;
+  claimed_quest_keys: string[];
+  celebrated_dates: string[];
+}
+
 export interface AppSettings {
   start_weight: number;
   target_weight_min: number;
@@ -24,6 +32,7 @@ export interface AppSettings {
   bulk_surplus_kcal: number;
   protein_per_kg: number;
   program_splits?: ProgramSplit[];
+  game_state?: GameState;
 }
 
 export interface Exercise {

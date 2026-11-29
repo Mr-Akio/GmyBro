@@ -1,9 +1,13 @@
 <script lang="ts">
-  import { Calendar, Flame, TrendingUp, Trophy } from 'lucide-svelte';
+  import { Calendar, Check, Dumbbell, Flame, Lock, Scale, TrendingUp, Trophy, Utensils } from 'lucide-svelte';
   import { calculateWeightPace } from '../lib/calculators';
   import { buildHeatmap, getSplitMeta } from '../lib/date';
+  import { computeGameSummary } from '../lib/gamification';
   import { appState } from '../lib/store';
   import type { HeatmapDay } from '../lib/types';
+  import BroMascot from './BroMascot.svelte';
+
+  const game = $derived(computeGameSummary($appState));
 
   const activeChecklistCount = $derived(
     $appState.checklist_items.filter((i) => i.active).length || 4
@@ -130,6 +134,79 @@
       </div>
     </div>
   </div>
+
+  <!-- Duolingo-Style Bulk Journey Node Path -->
+  <section class="rounded-2xl border border-zinc-800 bg-zinc-900 p-4">
+    <div class="flex items-center justify-between">
+      <div>
+        <h2 class="text-base font-bold text-white">เส้นทางปั้นหุ่น (Bulk Path)</h2>
+        <p class="text-xs text-zinc-400">
+          Lv.{game.level} {game.rankTitle} · {game.totalXp} XP
+        </p>
+      </div>
+      <span class="rounded-xl bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-300">
+        {game.pathNodes.filter((n) => n.status === 'done').length}/{game.pathNodes.length} ด่าน
+      </span>
+    </div>
+
+    <div class="mt-4 flex flex-col items-center space-y-3">
+      {#each game.pathNodes as node, idx (node.id)}
+        {@const offsetClass =
+          idx % 4 === 1
+            ? 'translate-x-8'
+            : idx % 4 === 3
+              ? '-translate-x-8'
+              : ''}
+        <div class="flex w-full items-center justify-center">
+          <div class="flex items-center gap-3 transition-transform {offsetClass}">
+            <div class="relative flex flex-col items-center">
+              <div
+                class="flex h-14 w-14 items-center justify-center rounded-full border-4 shadow-lg transition {node.status ===
+                'done'
+                  ? 'border-emerald-300 bg-emerald-500 text-zinc-950'
+                  : node.status === 'current'
+                    ? 'animate-pulse border-amber-300 bg-amber-400 text-zinc-950 shadow-amber-400/25'
+                    : 'border-zinc-700 bg-zinc-800 text-zinc-500'}"
+              >
+                {#if node.status === 'done'}
+                  <Check class="h-6 w-6 stroke-[3]" />
+                {:else if node.status === 'locked'}
+                  <Lock class="h-5 w-5" />
+                {:else if node.icon === 'flame'}
+                  <Flame class="h-6 w-6" />
+                {:else if node.icon === 'scale'}
+                  <Scale class="h-6 w-6" />
+                {:else if node.icon === 'utensils'}
+                  <Utensils class="h-6 w-6" />
+                {:else if node.icon === 'trophy'}
+                  <Trophy class="h-6 w-6" />
+                {:else}
+                  <Dumbbell class="h-6 w-6" />
+                {/if}
+              </div>
+            </div>
+
+            <div class="max-w-[165px] text-left">
+              <div
+                class="text-xs font-bold {node.status === 'locked'
+                  ? 'text-zinc-500'
+                  : node.status === 'current'
+                    ? 'text-amber-300'
+                    : 'text-emerald-300'}"
+              >
+                {node.title}
+              </div>
+              <div class="text-[10px] text-zinc-400">{node.subtitle}</div>
+            </div>
+
+            {#if node.status === 'current'}
+              <BroMascot mood={game.mascotMood} size={42} />
+            {/if}
+          </div>
+        </div>
+      {/each}
+    </div>
+  </section>
 
   <!-- GitHub-style Workout + Bulk Heatmap -->
   <section class="rounded-2xl border border-zinc-800 bg-zinc-900 p-4">

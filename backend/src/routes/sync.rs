@@ -100,6 +100,7 @@ pub async fn sync_all(
                 bulk_surplus_kcal = $9,
                 protein_per_kg = $10,
                 program_splits = $11,
+                game_state = $12,
                 updated_at = NOW()
             WHERE id = 1
             "#,
@@ -118,6 +119,11 @@ pub async fn sync_all(
             s.program_splits
         } else {
             json!([])
+        })
+        .bind(if s.game_state.is_object() {
+            s.game_state
+        } else {
+            json!({})
         })
         .execute(&mut *tx)
         .await?;

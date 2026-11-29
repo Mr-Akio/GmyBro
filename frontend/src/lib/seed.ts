@@ -2,6 +2,7 @@ import { addDays, formatLocalDate } from './date';
 import type {
   AppSettings,
   Exercise,
+  GameState,
   GmyBroState,
   NutritionChecklistItem,
   NutritionLog,
@@ -9,6 +10,14 @@ import type {
   WeightLog,
   WorkoutLog
 } from './types';
+
+export const DEFAULT_GAME_STATE: GameState = {
+  streak_freezes: 1,
+  frozen_dates: [],
+  gems_spent: 0,
+  claimed_quest_keys: [],
+  celebrated_dates: []
+};
 
 export const DEFAULT_SPLITS: ProgramSplit[] = [
   { key: 'upper_a', title: 'Upper A', subtitle: 'อก, ไหล่, หลังแขน', badge: 'จันทร์', duration: '~25 นาที', weekdays: [1] },
@@ -28,7 +37,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   activity_multiplier: 1.5,
   bulk_surplus_kcal: 350,
   protein_per_kg: 1.8,
-  program_splits: DEFAULT_SPLITS
+  program_splits: DEFAULT_SPLITS,
+  game_state: { ...DEFAULT_GAME_STATE }
 };
 
 export const DEFAULT_EXERCISES: Exercise[] = [

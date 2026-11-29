@@ -18,7 +18,13 @@
     Volume2,
     VolumeX
   } from 'lucide-svelte';
-  import { playTick, playTimerDone, vibrate, WakeLockController } from '../lib/audio';
+  import {
+    playCelebrationFanfare,
+    playTick,
+    playTimerDone,
+    vibrate,
+    WakeLockController
+  } from '../lib/audio';
   import { calculateBackpackKg } from '../lib/calculators';
   import {
     formatLocalDate,
@@ -27,16 +33,21 @@
     splitForDate,
     thaiWeekday
   } from '../lib/date';
+  import { computeGameSummary } from '../lib/gamification';
   import { evaluateProgression } from '../lib/progression';
   import {
     appState,
     bumpExerciseTargetMax,
+    markDayCelebrated,
     saveWorkoutLog,
     upgradeExerciseTier
   } from '../lib/store';
   import type { Exercise, FatigueRating, SetLogEntry, SplitKey, WorkoutLog } from '../lib/types';
   import AiPlanWizardModal from './AiPlanWizardModal.svelte';
+  import BroMascot from './BroMascot.svelte';
+  import CelebrationModal from './CelebrationModal.svelte';
   import ExerciseFormModal from './ExerciseFormModal.svelte';
+  import QuestsModal from './QuestsModal.svelte';
 
   const today = formatLocalDate();
   const programSplits = $derived(getActiveSplits($appState.settings.program_splits));
@@ -47,6 +58,10 @@
   let soundEnabled = $state(true);
   let aiWizardOpen = $state(false);
   let formModalExercise = $state<Exercise | null>(null);
+  let celebrationOpen = $state(false);
+  let questsOpen = $state(false);
+
+  const game = $derived(computeGameSummary($appState, today));
 
   // Screen Wake Lock
   const wakeLock = new WakeLockController();
@@ -262,6 +277,20 @@
       sets_data: sets,
       fatigue
     });
+
+    // Trigger Duolingo-style celebration when the last exercise of today's split is completed!
+    const allSplitDone =
+      splitExercises.length > 0 &&
+      splitExercises.every((item) => {
+        const s = item.id === ex.id ? sets : getSets(item);
+        return s.length > 0 && s.every((row) => row.completed);
+      });
+
+    if (allSplitDone && !game.todayAlreadyCelebrated) {
+      markDayCelebrated(today);
+      if (soundEnabled) playCelebrationFanfare();
+      celebrationOpen = true;
+    }
   }
 
   const splitExercises = $derived(
@@ -287,6 +316,22 @@
 </script>
 
 <div class="space-y-4 pb-28">
+  <!-- Compact Mascot + Daily Quest Cheer Bar -->
+  <button
+    type="button"
+    onclick={() => (questsOpen = true)}
+    class="flex w-full items-center gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/90 px-3.5 py-2.5 text-left transition active:scale-[0.99]"
+  >
+    <BroMascot mood={game.mascotMood} size={42} />
+    <div class="min-w-0 flex-1">
+      <div class="flex items-center justify-between gap-2 text-[11px] font-bold text-emerald-400">
+        <span>Lv.{game.level} {game.rankTitle}</span>
+        <span class="text-amber-300">ภารกิจ {game.questsCompletedCount}/3 · แตะดู</span>
+      </div>
+      <p class="truncate text-xs text-zinc-200">{game.mascotMessage}</p>
+    </div>
+  </button>
+
   <!-- Header Card -->
   <section class="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-4">
     <div class="flex items-start justify-between gap-2">
@@ -778,3 +823,15 @@
   exercise={formModalExercise}
   onclose={() => (formModalExercise = null)}
 />
+
+<CelebrationModal
+  open={celebrationOpen}
+  streak={game.streak}
+  level={game.level}
+  rankTitle={game.rankTitle}
+  totalXp={game.totalXp}
+  splitTitle={activeMeta.title}
+  onclose={() => (celebrationOpen = false)}
+/>
+
+<QuestsModal open={questsOpen} onclose={() => (questsOpen = false)} />

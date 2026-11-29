@@ -26,6 +26,8 @@ pub struct AppSettings {
     pub bulk_surplus_kcal: i32,
     pub protein_per_kg: f64,
     pub program_splits: serde_json::Value,
+    #[serde(default)]
+    pub game_state: serde_json::Value,
     pub updated_at: DateTime<Utc>,
 }
 

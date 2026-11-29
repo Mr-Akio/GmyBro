@@ -40,7 +40,8 @@
       activity_multiplier: Number(activityMultiplier),
       bulk_surplus_kcal: Number(bulkSurplusKcal),
       protein_per_kg: Number(proteinPerKg),
-      program_splits: programSplits
+      program_splits: programSplits,
+      game_state: $appState.settings.game_state
     });
     savedToast = 'บันทึกการตั้งค่าแล้ว';
     setTimeout(() => (savedToast = ''), 2000);

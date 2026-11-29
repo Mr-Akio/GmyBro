@@ -1,6 +1,8 @@
 import { writable, get } from 'svelte/store';
 import { syncWithServer } from './api';
 import { buildChecklistFromAiProteinList } from './calculators';
+import { formatLocalDate } from './date';
+import { getSafeGameState, STREAK_FREEZE_COST_GEMS } from './gamification';
 import { createDemoData, createInitialState } from './seed';
 import type {
   AiMealItem,
@@ -289,6 +291,108 @@ export function applyAiProteinChecklist(proteinList: string[]): void {
     ...s,
     checklist_items: buildChecklistFromAiProteinList(proteinList)
   }));
+}
+
+export function claimDailyQuest(claimKey: string): void {
+  mutate((s) => {
+    const game = getSafeGameState(s);
+    if (game.claimed_quest_keys.includes(claimKey)) return s;
+    return {
+      ...s,
+      settings: {
+        ...s.settings,
+        game_state: {
+          ...game,
+          claimed_quest_keys: [...game.claimed_quest_keys, claimKey]
+        }
+      }
+    };
+  });
+}
+
+export function buyStreakFreeze(availableGems: number): boolean {
+  if (availableGems < STREAK_FREEZE_COST_GEMS) return false;
+  mutate((s) => {
+    const game = getSafeGameState(s);
+    return {
+      ...s,
+      settings: {
+        ...s.settings,
+        game_state: {
+          ...game,
+          streak_freezes: game.streak_freezes + 1,
+          gems_spent: game.gems_spent + STREAK_FREEZE_COST_GEMS
+        }
+      }
+    };
+  });
+  return true;
+}
+
+export function useStreakFreezeOnDate(dateStr: string): void {
+  mutate((s) => {
+    const game = getSafeGameState(s);
+    if (game.streak_freezes <= 0 || game.frozen_dates.includes(dateStr)) return s;
+    return {
+      ...s,
+      settings: {
+        ...s.settings,
+        game_state: {
+          ...game,
+          streak_freezes: game.streak_freezes - 1,
+          frozen_dates: [...game.frozen_dates, dateStr]
+        }
+      }
+    };
+  });
+}
+
+export function markDayCelebrated(dateStr: string = formatLocalDate()): void {
+  mutate((s) => {
+    const game = getSafeGameState(s);
+    if (game.celebrated_dates.includes(dateStr)) return s;
+    return {
+      ...s,
+      settings: {
+        ...s.settings,
+        game_state: {
+          ...game,
+          celebrated_dates: [...game.celebrated_dates, dateStr]
+        }
+      }
+    };
+  });
+}
+
+export function quickDrinkGainerToday(): void {
+  const today = formatLocalDate();
+  const now = new Date().toISOString();
+  mutate((s) => {
+    const existing = s.nutrition_logs.find((n) => n.log_date === today);
+    const others = s.nutrition_logs.filter((n) => n.log_date !== today);
+    const checked = new Set(existing?.checked_item_ids ?? []);
+    checked.add('gainer');
+    const nextScoops = Math.max(2, existing?.gainer_scoops ?? 0);
+    return {
+      ...s,
+      nutrition_logs: [
+        {
+          log_date: today,
+          checked_item_ids: Array.from(checked),
+          gainer_scoops: nextScoops,
+          protein_snacks: existing?.protein_snacks ?? '',
+          estimated_kcal: existing?.estimated_kcal ?? 0,
+          estimated_protein_g: existing?.estimated_protein_g ?? 0,
+          estimated_carbs_g: existing?.estimated_carbs_g ?? 0,
+          estimated_fat_g: existing?.estimated_fat_g ?? 0,
+          ai_entries: existing?.ai_entries ?? [],
+          ai_tip: existing?.ai_tip ?? '',
+          updated_at: now
+        },
+        ...others
+      ]
+    };
+  });
 }
 
 export function updateChecklistItems(items: NutritionChecklistItem[]): void {
