@@ -87,19 +87,25 @@
 </script>
 
 {#if open}
-  <div class="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-3 backdrop-blur-sm sm:items-center">
-    <div class="w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-900 p-4 shadow-2xl">
+  <div
+    role="dialog"
+    aria-modal="true"
+    aria-label="ซิงก์ Cloud และสำรองข้อมูล"
+    class="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-3 backdrop-blur-sm sm:items-center"
+  >
+    <div class="gb-card w-full max-w-md p-4 shadow-2xl">
       <div class="flex items-center justify-between">
         <div class="flex items-center gap-2">
-          <Cloud class="h-5 w-5 text-emerald-400" />
+          <Cloud class="h-5 w-5 text-emerald-400" aria-hidden="true" />
           <h2 class="text-base font-bold text-white">ซิงก์ Cloud (Rust API) & ข้อมูล</h2>
         </div>
         <button
           type="button"
           onclick={onclose}
-          class="rounded-xl bg-zinc-800 p-1.5 text-zinc-400 hover:text-white"
+          aria-label="ปิดหน้าต่างซิงก์"
+          class="flex h-10 w-10 items-center justify-center rounded-xl bg-[#1c1e24] text-zinc-300 hover:text-white"
         >
-          <X class="h-5 w-5" />
+          <X class="h-5 w-5" aria-hidden="true" />
         </button>
       </div>
 

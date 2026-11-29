@@ -7,8 +7,9 @@ use crate::{
     auth::AuthUser,
     error::AppError,
     models::{
-        AiMealItem, AppSettings, ExerciseDto, ExerciseRow, NutritionChecklistItem, NutritionLogDto,
-        NutritionLogRow, SetLogEntry, WeightLog, WorkoutLogDto, WorkoutLogRow,
+        deserialize_rounded_i32, AiMealItem, AppSettings, ExerciseDto, ExerciseRow,
+        NutritionChecklistItem, NutritionLogDto, NutritionLogRow, SetLogEntry, WeightLog,
+        WorkoutLogDto, WorkoutLogRow,
     },
     routes::{
         nutrition::ChecklistItemInput,
@@ -33,15 +34,16 @@ pub struct SyncWorkoutLogInput {
 pub struct SyncNutritionLogInput {
     pub log_date: NaiveDate,
     pub checked_item_ids: Vec<String>,
+    #[serde(default, deserialize_with = "deserialize_rounded_i32")]
     pub gainer_scoops: i32,
     pub protein_snacks: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_rounded_i32")]
     pub estimated_kcal: i32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_rounded_i32")]
     pub estimated_protein_g: i32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_rounded_i32")]
     pub estimated_carbs_g: i32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_rounded_i32")]
     pub estimated_fat_g: i32,
     #[serde(default)]
     pub ai_entries: Vec<AiMealItem>,

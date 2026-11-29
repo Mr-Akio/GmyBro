@@ -29,11 +29,43 @@ export function calculateBulkTargets(settings: AppSettings, currentWeightKg: num
   return { bmr, tdee, targetKcal, targetProteinG, targetCarbsG, targetFatG };
 }
 
+function estimateExtraChecklistItem(label: string): {
+  kcal: number;
+  proteinG: number;
+  carbsG: number;
+  fatG: number;
+} {
+  const lower = label.toLowerCase();
+  if (lower.includes('ไข่') || lower.includes('egg')) {
+    return { kcal: 150, proteinG: 13, carbsG: 2, fatG: 10 };
+  }
+  if (
+    lower.includes('ไก่') ||
+    lower.includes('อก') ||
+    lower.includes('ปลา') ||
+    lower.includes('ทูน่า') ||
+    lower.includes('เนื้อ') ||
+    lower.includes('หมู')
+  ) {
+    return { kcal: 220, proteinG: 28, carbsG: 4, fatG: 9 };
+  }
+  if (lower.includes('นม') || lower.includes('ถั่ว') || lower.includes('เต้าหู้') || lower.includes('โยเกิร์ต')) {
+    return { kcal: 160, proteinG: 11, carbsG: 15, fatG: 6 };
+  }
+  if (lower.includes('เวย์') || lower.includes('whey')) {
+    return { kcal: 130, proteinG: 24, carbsG: 4, fatG: 2 };
+  }
+  return { kcal: 200, proteinG: 14, carbsG: 20, fatG: 7 };
+}
+
 /**
  * Estimates fallback kcal/protein when user taps checklist items offline without AI.
- * If AI entries already exist for the day, returns AI totals directly.
+ * If AI/logged meal entries already exist for the day, returns those totals directly.
  */
-export function estimateDayIntake(log: NutritionLog): {
+export function estimateDayIntake(
+  log: NutritionLog,
+  checklistItems: NutritionChecklistItem[] = []
+): {
   kcal: number;
   proteinG: number;
   carbsG: number;
@@ -50,12 +82,34 @@ export function estimateDayIntake(log: NutritionLog): {
     };
   }
 
-  const mealCount = log.checked_item_ids.filter((id) => id.startsWith('meal_')).length;
+  let kcal = 0;
+  let proteinG = 0;
+  let carbsG = 0;
+  let fatG = 0;
+
+  const itemMap = new Map(checklistItems.map((i) => [i.id, i]));
+  for (const id of log.checked_item_ids) {
+    if (id === 'gainer') continue;
+    if (id.startsWith('meal_')) {
+      kcal += 550;
+      proteinG += 20;
+      carbsG += 65;
+      fatG += 16;
+    } else {
+      const item = itemMap.get(id);
+      const est = estimateExtraChecklistItem(item?.label ?? id);
+      kcal += est.kcal;
+      proteinG += est.proteinG;
+      carbsG += est.carbsG;
+      fatG += est.fatG;
+    }
+  }
+
   const gainerScoops = log.gainer_scoops || 0;
-  const kcal = mealCount * 550 + gainerScoops * 550;
-  const proteinG = mealCount * 20 + gainerScoops * 23;
-  const carbsG = mealCount * 65 + gainerScoops * 105;
-  const fatG = mealCount * 16 + gainerScoops * 3;
+  kcal += gainerScoops * 550;
+  proteinG += gainerScoops * 23;
+  carbsG += gainerScoops * 105;
+  fatG += gainerScoops * 3;
   return { kcal, proteinG, carbsG, fatG, isAi: false };
 }
 

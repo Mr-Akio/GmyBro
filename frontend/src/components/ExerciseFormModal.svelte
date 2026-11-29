@@ -17,10 +17,15 @@
 </script>
 
 {#if exercise && guide}
-  <div class="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-2 backdrop-blur-sm sm:items-center">
-    <div class="flex max-h-[88dvh] w-full max-w-md flex-col rounded-2xl border border-zinc-800 bg-zinc-900 shadow-2xl">
+  <div
+    role="dialog"
+    aria-modal="true"
+    aria-label={`คู่มือและคลิปสอนท่า ${exercise.name_en}`}
+    class="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-2 backdrop-blur-sm sm:items-center"
+  >
+    <div class="gb-card flex max-h-[88dvh] w-full max-w-md flex-col shadow-2xl">
       <!-- Header -->
-      <div class="flex items-start justify-between gap-2 border-b border-zinc-800 p-4">
+      <div class="flex items-start justify-between gap-2 border-b border-white/[0.08] p-4">
         <div>
           <div class="text-[11px] font-semibold text-emerald-400">
             คู่มือ & คลิปสอนฟอร์ม · {exercise.muscle_group}
@@ -35,16 +40,17 @@
         <button
           type="button"
           onclick={onclose}
-          class="rounded-xl bg-zinc-800 p-1.5 text-zinc-400 hover:text-white"
+          aria-label="ปิดหน้าต่างคู่มือท่า"
+          class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#1c1e24] text-zinc-300 hover:text-white"
         >
-          <X class="h-5 w-5" />
+          <X class="h-5 w-5" aria-hidden="true" />
         </button>
       </div>
 
       <!-- Body -->
       <div class="flex-1 space-y-3 overflow-y-auto p-4 text-xs">
         {#if embedUrl}
-          <div class="overflow-hidden rounded-xl border border-zinc-800 bg-black aspect-video">
+          <div class="aspect-video overflow-hidden rounded-xl border border-white/10 bg-black">
             <iframe
               src={embedUrl}
               title={exercise.name_en}
@@ -61,22 +67,22 @@
             href={youtubeUrl}
             target="_blank"
             rel="noopener noreferrer"
-            class="flex items-center justify-center gap-1.5 rounded-xl bg-rose-500/20 border border-rose-500/40 px-3 py-3 text-xs font-bold text-rose-200 active:scale-95"
+            class="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/20 px-3 py-2.5 text-xs font-bold text-rose-100 active:scale-95"
           >
-            <PlayCircle class="h-4 w-4 text-rose-400" />
-            ดูคลิปสอน (YouTube)
-            <ExternalLink class="h-3 w-3 opacity-75" />
+            <PlayCircle class="h-4 w-4 text-rose-400" aria-hidden="true" />
+            <span>คลิปสอน (YouTube)</span>
+            <ExternalLink class="h-3 w-3 opacity-75" aria-hidden="true" />
           </a>
 
           <a
             href={shortsUrl}
             target="_blank"
             rel="noopener noreferrer"
-            class="flex items-center justify-center gap-1.5 rounded-xl bg-zinc-800 border border-zinc-700 px-3 py-3 text-xs font-bold text-zinc-200 active:scale-95"
+            class="gb-btn-secondary flex items-center justify-center gap-1.5 px-3 text-xs"
           >
-            <Film class="h-4 w-4 text-cyan-400" />
-            คลิปสั้น 15 วิ (Shorts)
-            <ExternalLink class="h-3 w-3 opacity-75" />
+            <Film class="h-4 w-4 text-cyan-400" aria-hidden="true" />
+            <span>คลิปสั้น Shorts</span>
+            <ExternalLink class="h-3 w-3 opacity-75" aria-hidden="true" />
           </a>
         </div>
 
@@ -85,20 +91,20 @@
             href={exercise.video_url}
             target="_blank"
             rel="noopener noreferrer"
-            class="flex items-center justify-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-3 py-2.5 font-bold text-cyan-200"
+            class="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-3 py-2.5 font-bold text-cyan-200"
           >
-            เปิดคลิปที่คุณบันทึกไว้
-            <ExternalLink class="h-3.5 w-3.5" />
+            <span>เปิดคลิปที่คุณบันทึกไว้</span>
+            <ExternalLink class="h-3.5 w-3.5" aria-hidden="true" />
           </a>
         {/if}
 
         <!-- Offline Form Checklist -->
-        <div class="rounded-xl border border-zinc-800 bg-zinc-950/70 p-3">
+        <div class="gb-inset p-3.5">
           <div class="flex items-center gap-1.5 font-bold text-emerald-400">
-            <CheckCircle2 class="h-4 w-4" />
-            จุดโฟกัสคุมฟอร์ม (ดูแบบออฟไลน์ได้)
+            <CheckCircle2 class="h-4 w-4" aria-hidden="true" />
+            <span>จุดโฟกัสคุมฟอร์ม (ดูแบบออฟไลน์ได้)</span>
           </div>
-          <ul class="mt-2 space-y-1.5 text-zinc-200 leading-relaxed">
+          <ul class="mt-2 space-y-1.5 leading-relaxed text-zinc-200">
             {#each guide.cues as cue, idx}
               <li class="flex gap-2">
                 <span class="font-bold text-emerald-400">{idx + 1}.</span>
@@ -109,17 +115,17 @@
         </div>
 
         <!-- Common Mistake -->
-        <div class="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-amber-200">
+        <div class="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3.5 text-amber-100">
           <div class="flex items-center gap-1.5 font-bold text-amber-300">
-            <AlertTriangle class="h-4 w-4" />
-            ข้อควรระวัง (กันบาดเจ็บ)
+            <AlertTriangle class="h-4 w-4" aria-hidden="true" />
+            <span>ข้อควรระวัง (กันบาดเจ็บ)</span>
           </div>
           <p class="mt-1 leading-relaxed">{guide.mistake}</p>
         </div>
 
         {#if exercise.notes}
-          <div class="rounded-xl bg-zinc-950 px-3 py-2 text-[11px] text-zinc-400">
-            <strong class="text-zinc-300">โน้ตท่านี้:</strong> {exercise.notes}
+          <div class="gb-inset px-3 py-2.5 text-xs text-zinc-300">
+            <strong class="text-white">โน้ตท่านี้:</strong> {exercise.notes}
           </div>
         {/if}
       </div>

@@ -40,6 +40,7 @@
     bumpExerciseTargetMax,
     markDayCelebrated,
     saveWorkoutLog,
+    showToast,
     upgradeExerciseTier
   } from '../lib/store';
   import type { Exercise, FatigueRating, SetLogEntry, SplitKey, WorkoutLog } from '../lib/types';
@@ -71,8 +72,10 @@
     if (wakeLockActive) {
       await wakeLock.release();
       wakeLockActive = false;
+      showToast('ปิดโหมดจอกันดับแล้ว', 'info');
     } else {
       wakeLockActive = await wakeLock.acquire();
+      showToast(wakeLockActive ? 'เปิดโหมดจอกันดับแล้ว' : 'อุปกรณ์ไม่รองรับจอกันดับ', wakeLockActive ? 'success' : 'warning');
     }
   }
 
@@ -81,6 +84,10 @@
   let restTargetSeconds = $state(90);
   let restRunning = $state(false);
   let restInterval: ReturnType<typeof setInterval> | null = null;
+
+  const restProgressPct = $derived(
+    restTargetSeconds > 0 ? Math.min(100, Math.round((restSecondsLeft / restTargetSeconds) * 100)) : 0
+  );
 
   function startRestTimer(seconds?: number) {
     const duration = seconds ?? $appState.settings.default_rest_seconds ?? 90;
@@ -102,6 +109,7 @@
 
   function adjustRest(delta: number) {
     restSecondsLeft = Math.max(5, restSecondsLeft + delta);
+    restTargetSeconds = Math.max(restTargetSeconds, restSecondsLeft);
   }
 
   function stopRestTimer(completed: boolean = false) {
@@ -152,18 +160,17 @@
     holdSecondsLeft = 0;
   }
 
-  // 3-Second Tempo Pacer:
-  // 5-beat loop: 0: "ลง 1", 1: "ลง 2", 2: "ลง 3", 3: "ค้าง 1", 4: "ดันขึ้น!"
+  // 3-Second Tempo Pacer
   let tempoEnabled = $state(false);
   let tempoBeat = $state(0);
   let tempoInterval: ReturnType<typeof setInterval> | null = null;
 
   const TEMPO_PHASES = [
-    { label: 'ลง 1', color: 'bg-amber-500/20 text-amber-300 border-amber-500/40', accent: false },
-    { label: 'ลง 2', color: 'bg-amber-500/25 text-amber-200 border-amber-400/50', accent: false },
-    { label: 'ลง 3', color: 'bg-orange-500/30 text-orange-200 border-orange-400/60', accent: false },
-    { label: 'ค้าง 1', color: 'bg-cyan-500/25 text-cyan-200 border-cyan-400/60', accent: false },
-    { label: 'ดัน / ดึงขึ้น!', color: 'bg-emerald-500/30 text-emerald-200 border-emerald-400/70', accent: true }
+    { label: 'ลง 1', color: 'bg-amber-500/20 text-amber-200 border-amber-500/40', accent: false },
+    { label: 'ลง 2', color: 'bg-amber-500/25 text-amber-100 border-amber-400/50', accent: false },
+    { label: 'ลง 3', color: 'bg-orange-500/30 text-orange-100 border-orange-400/60', accent: false },
+    { label: 'ค้าง 1', color: 'bg-cyan-500/25 text-cyan-100 border-cyan-400/60', accent: false },
+    { label: 'ดัน / ดึงขึ้น!', color: 'bg-emerald-500/30 text-emerald-100 border-emerald-400/70', accent: true }
   ];
 
   function toggleTempoPacer() {
@@ -196,7 +203,7 @@
   let draftSets = $state<Record<string, SetLogEntry[]>>({});
   let draftFatigue = $state<Record<string, FatigueRating>>({});
 
-  // Backpack Load Calculator state (for backpack / weighted calisthenics tiers)
+  // Backpack Load Calculator state
   let showBackpackCalc = $state(false);
   let bottles600ml = $state(2);
   let bottles1500ml = $state(2);
@@ -255,6 +262,9 @@
     if (nextDone) {
       vibrate(35);
       startRestTimer($appState.settings.default_rest_seconds || 90);
+      if (sets.every((s) => s.completed)) {
+        showToast(`จบครบ ${sets.length} เซตท่า ${ex.name_en} แล้ว!`, 'success');
+      }
     }
     persistExerciseDraft(ex, sets, getFatigue(ex));
   }
@@ -262,7 +272,6 @@
   function setFatigueRating(ex: Exercise, fatigue: FatigueRating) {
     draftFatigue = { ...draftFatigue, [ex.id]: fatigue };
     const sets = structuredClone(getSets(ex));
-    // If user rates fatigue at the end and hasn't ticked sets yet, keep whatever they ticked
     persistExerciseDraft(ex, sets, fatigue);
     vibrate(25);
   }
@@ -278,7 +287,6 @@
       fatigue
     });
 
-    // Trigger Duolingo-style celebration when the last exercise of today's split is completed!
     const allSplitDone =
       splitExercises.length > 0 &&
       splitExercises.every((item) => {
@@ -308,6 +316,10 @@
     }).length
   );
 
+  const sessionPct = $derived(
+    splitExercises.length > 0 ? Math.round((completedCount / splitExercises.length) * 100) : 0
+  );
+
   function formatMMSS(sec: number): string {
     const m = Math.floor(sec / 60);
     const s = sec % 60;
@@ -320,189 +332,204 @@
   <button
     type="button"
     onclick={() => (questsOpen = true)}
-    class="flex w-full items-center gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/90 px-3.5 py-2.5 text-left transition active:scale-[0.99]"
+    class="gb-card flex w-full items-center gap-3 px-3.5 py-3 text-left transition hover:border-white/15 active:scale-[0.99]"
   >
-    <BroMascot mood={game.mascotMood} size={42} />
+    <BroMascot mood={game.mascotMood} size={44} />
     <div class="min-w-0 flex-1">
-      <div class="flex items-center justify-between gap-2 text-[11px] font-bold text-emerald-400">
+      <div class="flex items-center justify-between gap-2 text-xs font-bold text-emerald-400">
         <span>Lv.{game.level} {game.rankTitle}</span>
-        <span class="text-amber-300">ภารกิจ {game.questsCompletedCount}/3 · แตะดู</span>
+        <span class="rounded-md bg-amber-500/15 px-2 py-0.5 text-[11px] tabular-nums text-amber-300">
+          ภารกิจ {game.questsCompletedCount}/3
+        </span>
       </div>
-      <p class="truncate text-xs text-zinc-200">{game.mascotMessage}</p>
+      <p class="mt-0.5 truncate text-xs text-zinc-200">{game.mascotMessage}</p>
     </div>
   </button>
 
-  <!-- Header Card -->
-  <section class="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-4">
-    <div class="flex items-start justify-between gap-2">
-      <div>
-        <div class="flex items-center gap-2 text-xs font-medium text-emerald-400">
+  <!-- Workout Header & Controls Card -->
+  <section class="gb-card p-4">
+    <div class="flex items-start justify-between gap-3">
+      <div class="min-w-0">
+        <div class="flex flex-wrap items-center gap-2 text-xs font-semibold text-emerald-400">
           <span>วัน{thaiWeekday(today)} ({today})</span>
           {#if activeSplit !== scheduledSplit}
-            <span class="rounded-full bg-amber-500/15 px-2 py-0.5 text-amber-300">
+            <span class="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] text-amber-300">
               สลับตารางชดเชย
             </span>
           {/if}
         </div>
-        <h1 class="mt-1 text-2xl font-bold tracking-tight text-white">
+        <h1 class="mt-1 text-2xl font-black tracking-tight text-white">
           {activeMeta.title}
         </h1>
-        <p class="text-sm text-zinc-400">
+        <p class="text-xs text-zinc-400">
           {activeMeta.subtitle} · {activeMeta.duration}
         </p>
       </div>
 
-      <div class="flex items-center gap-1.5">
-        <button
-          type="button"
-          onclick={() => (aiWizardOpen = true)}
-          class="flex h-10 items-center gap-1 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-2.5 text-xs font-bold text-emerald-300 active:scale-95"
-          title="ให้ AI จัดตารางฝึกและโภชนาการให้"
-        >
-          <Sparkles class="h-3.5 w-3.5" />
-          AI จัดตาราง
-        </button>
-        <button
-          type="button"
-          onclick={() => (soundEnabled = !soundEnabled)}
-          class="flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-700 bg-zinc-800 text-zinc-300 active:scale-95"
-          title={soundEnabled ? 'ปิดเสียง' : 'เปิดเสียง'}
-        >
-          {#if soundEnabled}
-            <Volume2 class="h-5 w-5 text-emerald-400" />
-          {:else}
-            <VolumeX class="h-5 w-5 text-zinc-500" />
-          {/if}
-        </button>
-        <button
-          type="button"
-          onclick={toggleWakeLock}
-          class="rounded-xl border px-3 py-2 text-xs font-medium active:scale-95 {wakeLockActive
-            ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
-            : 'border-zinc-700 bg-zinc-800 text-zinc-400'}"
-        >
-          {wakeLockActive ? 'จอกันดับ: เปิด' : 'จอกันดับ'}
-        </button>
-      </div>
+      <button
+        type="button"
+        onclick={() => (aiWizardOpen = true)}
+        class="flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-bold text-emerald-300 transition hover:bg-emerald-500/25 active:scale-95"
+      >
+        <Sparkles class="h-4 w-4" aria-hidden="true" />
+        <span>AI จัดตาราง</span>
+      </button>
     </div>
 
     <!-- Split Switcher -->
-    <div class="mt-3 flex gap-1 overflow-x-auto pb-1">
+    <div class="mt-3.5 flex gap-1.5 overflow-x-auto pb-1">
       {#each [...programSplits.map((s) => s.key), 'rest'] as key (key)}
         <button
           type="button"
           onclick={() => (activeSplit = key)}
-          class="shrink-0 rounded-xl px-2.5 py-1.5 text-[11px] font-semibold transition active:scale-95 {activeSplit ===
+          class="min-h-[38px] shrink-0 rounded-xl px-3 py-1.5 text-xs font-bold transition active:scale-95 {activeSplit ===
           key
             ? 'bg-emerald-500 text-zinc-950'
-            : 'bg-zinc-800 text-zinc-400 hover:text-zinc-200'}"
+            : 'bg-[#1c1e24] text-zinc-300 hover:bg-[#252830]'}"
         >
           {key === 'rest' ? 'Rest' : getSplitMeta(key, programSplits).title}
           {#if key === scheduledSplit}
-            <span class="ml-0.5 opacity-75">•</span>
+            <span class="ml-1 opacity-75">•</span>
           {/if}
         </button>
       {/each}
     </div>
 
     {#if activeSplit !== 'rest'}
-      <div class="mt-3 flex items-center justify-between gap-2 border-t border-zinc-800 pt-3">
-        <div class="text-xs text-zinc-400">
-          ความคืบหน้า:
-          <span class="font-bold text-emerald-400">{completedCount}/{splitExercises.length}</span>
-          ท่า
+      <!-- Progress Strip -->
+      <div class="mt-3.5 space-y-1.5 border-t border-white/[0.08] pt-3">
+        <div class="flex items-center justify-between text-xs">
+          <span class="text-zinc-300">ความคืบหน้าวันนี้</span>
+          <span class="font-bold tabular-nums text-emerald-400">
+            {completedCount}/{splitExercises.length} ท่า ({sessionPct}%)
+          </span>
         </div>
-
-        <div class="flex items-center gap-2">
-          <button
-            type="button"
-            onclick={toggleTempoPacer}
-            class="flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold active:scale-95 {tempoEnabled
-              ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
-              : 'border-zinc-700 bg-zinc-800 text-zinc-300'}"
-          >
-            {#if tempoEnabled}
-              <Square class="h-3.5 w-3.5 fill-current" />
-              หยุดคุมจังหวะ 3 วิ
-            {:else}
-              <Play class="h-3.5 w-3.5 fill-current text-emerald-400" />
-              คุมจังหวะ 3 วิ
-            {/if}
-          </button>
-
-          <button
-            type="button"
-            onclick={() => (showBackpackCalc = !showBackpackCalc)}
-            class="flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold active:scale-95 {showBackpackCalc
-              ? 'border-cyan-400/60 bg-cyan-500/20 text-cyan-200'
-              : 'border-zinc-700 bg-zinc-800 text-zinc-300'}"
-          >
-            <Backpack class="h-3.5 w-3.5 text-cyan-400" />
-            เป้ {backpackKg} kg
-          </button>
-
-          <button
-            type="button"
-            onclick={() => (showRules = !showRules)}
-            class="flex items-center gap-1 rounded-xl border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-xs text-zinc-300"
-          >
-            กฎ 3 ข้อ
-            {#if showRules}
-              <ChevronUp class="h-3.5 w-3.5" />
-            {:else}
-              <ChevronDown class="h-3.5 w-3.5" />
-            {/if}
-          </button>
+        <div class="h-2 overflow-hidden rounded-full bg-zinc-800/90">
+          <div
+            class="h-full rounded-full bg-emerald-500 transition-all duration-300"
+            style={`width: ${sessionPct}%`}
+          ></div>
         </div>
+      </div>
+
+      <!-- Tool Row -->
+      <div class="mt-3 flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onclick={toggleTempoPacer}
+          class="flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold active:scale-95 {tempoEnabled
+            ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
+            : 'border-white/10 bg-[#1c1e24] text-zinc-200'}"
+        >
+          {#if tempoEnabled}
+            <Square class="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+            <span>หยุดจังหวะ 3 วิ</span>
+          {:else}
+            <Play class="h-3.5 w-3.5 fill-current text-emerald-400" aria-hidden="true" />
+            <span>จังหวะ 3 วิ</span>
+          {/if}
+        </button>
+
+        <button
+          type="button"
+          onclick={() => (showBackpackCalc = !showBackpackCalc)}
+          class="flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold active:scale-95 {showBackpackCalc
+            ? 'border-cyan-400/60 bg-cyan-500/20 text-cyan-200'
+            : 'border-white/10 bg-[#1c1e24] text-zinc-200'}"
+        >
+          <Backpack class="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
+          <span class="tabular-nums">เป้ {backpackKg} kg</span>
+        </button>
+
+        <button
+          type="button"
+          onclick={toggleWakeLock}
+          class="flex min-h-[40px] items-center rounded-xl border px-3 text-xs font-semibold active:scale-95 {wakeLockActive
+            ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+            : 'border-white/10 bg-[#1c1e24] text-zinc-300'}"
+        >
+          {wakeLockActive ? 'จอกันดับ: เปิด' : 'จอกันดับ'}
+        </button>
+
+        <button
+          type="button"
+          onclick={() => (soundEnabled = !soundEnabled)}
+          class="flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-[#1c1e24] text-zinc-300 active:scale-95"
+          aria-label={soundEnabled ? 'ปิดเสียงนับเวลา' : 'เปิดเสียงนับเวลา'}
+        >
+          {#if soundEnabled}
+            <Volume2 class="h-4 w-4 text-emerald-400" aria-hidden="true" />
+          {:else}
+            <VolumeX class="h-4 w-4 text-zinc-500" aria-hidden="true" />
+          {/if}
+        </button>
+
+        <button
+          type="button"
+          onclick={() => (showRules = !showRules)}
+          class="ml-auto flex min-h-[40px] items-center gap-1 rounded-xl border border-white/10 bg-[#1c1e24] px-3 text-xs font-semibold text-zinc-300 active:scale-95"
+        >
+          <span>กฎ 3 ข้อ</span>
+          {#if showRules}
+            <ChevronUp class="h-3.5 w-3.5" aria-hidden="true" />
+          {:else}
+            <ChevronDown class="h-3.5 w-3.5" aria-hidden="true" />
+          {/if}
+        </button>
       </div>
     {/if}
 
     {#if showBackpackCalc}
-      <div class="mt-3 rounded-xl border border-cyan-500/30 bg-zinc-950/80 p-3 text-xs">
+      <div class="gb-inset mt-3 border-cyan-500/30 p-3 text-xs">
         <div class="flex items-center justify-between">
           <span class="font-bold text-cyan-300">คำนวณน้ำหนักกระเป๋าเป้ (ขวดน้ำถ่วง)</span>
-          <span class="text-sm font-black text-white">รวม {backpackKg} กก.</span>
+          <span class="text-sm font-black tabular-nums text-white">รวม {backpackKg} กก.</span>
         </div>
         <div class="mt-2.5 grid grid-cols-3 gap-2 text-center">
-          <div class="rounded-lg bg-zinc-900 p-2">
-            <div class="text-[10px] text-zinc-400">ขวด 600ml (0.6 กก.)</div>
-            <div class="mt-1 flex items-center justify-center gap-2">
+          <div class="rounded-xl bg-[#121316] p-2">
+            <div class="text-[11px] text-zinc-400">ขวด 600ml</div>
+            <div class="mt-1.5 flex items-center justify-center gap-1.5">
               <button
                 type="button"
                 onclick={() => (bottles600ml = Math.max(0, bottles600ml - 1))}
-                class="h-7 w-7 rounded-lg bg-zinc-800 font-bold"
+                class="h-8 w-8 rounded-lg bg-zinc-800 font-bold"
+                aria-label="ลดขวด 600ml"
               >-</button>
-              <span class="font-bold text-white">{bottles600ml}</span>
+              <span class="w-4 font-bold tabular-nums text-white">{bottles600ml}</span>
               <button
                 type="button"
                 onclick={() => (bottles600ml += 1)}
-                class="h-7 w-7 rounded-lg bg-zinc-800 font-bold"
+                class="h-8 w-8 rounded-lg bg-zinc-800 font-bold"
+                aria-label="เพิ่มขวด 600ml"
               >+</button>
             </div>
           </div>
-          <div class="rounded-lg bg-zinc-900 p-2">
-            <div class="text-[10px] text-zinc-400">ขวด 1.5L (1.5 กก.)</div>
-            <div class="mt-1 flex items-center justify-center gap-2">
+          <div class="rounded-xl bg-[#121316] p-2">
+            <div class="text-[11px] text-zinc-400">ขวด 1.5L</div>
+            <div class="mt-1.5 flex items-center justify-center gap-1.5">
               <button
                 type="button"
                 onclick={() => (bottles1500ml = Math.max(0, bottles1500ml - 1))}
-                class="h-7 w-7 rounded-lg bg-zinc-800 font-bold"
+                class="h-8 w-8 rounded-lg bg-zinc-800 font-bold"
+                aria-label="ลดขวด 1.5L"
               >-</button>
-              <span class="font-bold text-white">{bottles1500ml}</span>
+              <span class="w-4 font-bold tabular-nums text-white">{bottles1500ml}</span>
               <button
                 type="button"
                 onclick={() => (bottles1500ml += 1)}
-                class="h-7 w-7 rounded-lg bg-zinc-800 font-bold"
+                class="h-8 w-8 rounded-lg bg-zinc-800 font-bold"
+                aria-label="เพิ่มขวด 1.5L"
               >+</button>
             </div>
           </div>
-          <div class="rounded-lg bg-zinc-900 p-2">
-            <div class="text-[10px] text-zinc-400">เป้เปล่า (กก.)</div>
+          <div class="rounded-xl bg-[#121316] p-2">
+            <div class="text-[11px] text-zinc-400">เป้เปล่า (กก.)</div>
             <input
               type="number"
               step="0.1"
               bind:value={emptyBagKg}
-              class="mt-1 w-14 rounded-lg border border-zinc-700 bg-zinc-950 py-1 text-center font-bold text-white"
+              aria-label="น้ำหนักเป้เปล่ากิโลกรัม"
+              class="mt-1.5 w-16 rounded-lg border border-white/10 bg-[#070709] py-1 text-center font-bold tabular-nums text-white"
             />
           </div>
         </div>
@@ -510,7 +537,7 @@
     {/if}
 
     {#if showRules}
-      <div class="mt-3 space-y-1.5 rounded-xl border border-zinc-800 bg-zinc-950/70 p-3 text-xs text-zinc-300">
+      <div class="gb-inset mt-3 space-y-1.5 p-3 text-xs leading-relaxed text-zinc-300">
         <p><strong class="text-emerald-400">1. ลงช้า 3 วิ:</strong> นับ 1-2-3 ตอนหย่อนตัว ค้าง 1 วิ แล้วดัน/ดึงขึ้น</p>
         <p><strong class="text-emerald-400">2. เล่นถึงจุดล้า:</strong> ถ้าครบเป้าแล้วยังชิล ให้ต่อจนเหลือแรงอีก 1-2 ครั้ง</p>
         <p><strong class="text-emerald-400">3. เกนเนอร์หลังเล่น:</strong> ชง BAAM MASS SOY XXXXL ดื่มทันที + กินครบ 3 มื้อ</p>
@@ -521,15 +548,15 @@
   <!-- Live 3-Second Tempo Pacer Bar -->
   {#if tempoEnabled}
     {@const phase = TEMPO_PHASES[tempoBeat]}
-    <div class="sticky top-2 z-30 rounded-2xl border p-3 shadow-lg backdrop-blur {phase.color}">
+    <div class="sticky top-16 z-20 rounded-2xl border p-3.5 shadow-xl backdrop-blur-md {phase.color}">
       <div class="flex items-center justify-between">
         <div>
-          <p class="text-[11px] font-medium uppercase tracking-wider opacity-80">
+          <p class="text-[11px] font-semibold uppercase tracking-wider opacity-85">
             3-Second Tempo Pacer
           </p>
-          <p class="text-xl font-black tracking-tight">{phase.label}</p>
+          <p class="text-2xl font-black tracking-tight">{phase.label}</p>
         </div>
-        <div class="flex items-center gap-1.5">
+        <div class="flex items-center gap-2">
           {#each TEMPO_PHASES as _, i}
             <span
               class="h-3 w-3 rounded-full transition-all {i === tempoBeat
@@ -544,20 +571,20 @@
 
   <!-- Rest Day Screen -->
   {#if activeSplit === 'rest'}
-    <div class="rounded-2xl border border-zinc-800 bg-zinc-900 p-6 text-center">
+    <div class="gb-card p-6 text-center">
       <div class="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-400">
-        <Flame class="h-7 w-7" />
+        <Flame class="h-7 w-7" aria-hidden="true" />
       </div>
       <h2 class="mt-3 text-xl font-bold text-white">วันนี้เป็นวันพักฟื้นกล้ามเนื้อ</h2>
-      <p class="mt-1 text-sm text-zinc-400">
-        กล้ามเนื้อโตตอนพักและตอนกินถึง! อย่าลืมเช็กลิสต์ข้าว 3 มื้อ + เกนเนอร์ในแท็บ "สาย Bulk"
+      <p class="mt-1.5 text-xs leading-relaxed text-zinc-300">
+        กล้ามเนื้อโตตอนพักและตอนกินถึง อย่าลืมบันทึกข้าว 3 มื้อ + เกนเนอร์ในแท็บ "สาย Bulk"
       </p>
       <div class="mt-5 flex flex-wrap justify-center gap-2">
         {#each programSplits.slice(0, 2) as sp (sp.key)}
           <button
             type="button"
             onclick={() => (activeSplit = sp.key)}
-            class="rounded-xl bg-zinc-800 px-4 py-2.5 text-xs font-semibold text-zinc-200 active:scale-95"
+            class="gb-btn-secondary px-4 text-xs"
           >
             เล่น {sp.title} ชดเชย
           </button>
@@ -576,39 +603,39 @@
         {@const allDone = sets.length > 0 && sets.every((s) => s.completed)}
 
         <article
-          class="rounded-2xl border p-4 transition {allDone
-            ? 'border-emerald-500/40 bg-emerald-950/20'
-            : 'border-zinc-800 bg-zinc-900'}"
+          class="gb-card p-4 transition {allDone
+            ? 'border-emerald-500/45 bg-[#0e1915]'
+            : ''}"
         >
-          <div class="flex items-start justify-between gap-2">
-            <div>
+          <div class="flex items-start justify-between gap-2.5">
+            <div class="min-w-0">
               <div class="flex flex-wrap items-center gap-1.5">
-                <span class="rounded-lg bg-zinc-800 px-2 py-0.5 text-[11px] font-medium text-zinc-300">
+                <span class="rounded-lg bg-white/[0.06] px-2 py-0.5 text-[11px] font-medium text-zinc-200">
                   {ex.muscle_group}
                 </span>
-                <span class="rounded-lg bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
+                <span class="rounded-lg bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-emerald-300">
                   Tier {ex.current_tier_index + 1}/{ex.tiers.length}
                 </span>
                 <button
                   type="button"
                   onclick={() => (formModalExercise = ex)}
-                  class="flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/15 px-2 py-0.5 text-[11px] font-semibold text-rose-200 active:scale-95"
+                  class="flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-rose-200 transition hover:bg-rose-500/25 active:scale-95"
                 >
-                  <PlayCircle class="h-3 w-3 text-rose-400" />
-                  คลิป / วิธีทำ
+                  <PlayCircle class="h-3.5 w-3.5 text-rose-400" aria-hidden="true" />
+                  <span>คลิป / วิธีทำ</span>
                 </button>
               </div>
-              <h2 class="mt-1.5 text-lg font-bold text-white">
+              <h2 class="mt-2 text-lg font-extrabold tracking-tight text-white">
                 {ex.name_en} <span class="text-sm font-normal text-zinc-400">({ex.name_th})</span>
               </h2>
-              <p class="text-xs font-medium text-emerald-400">
+              <p class="mt-0.5 text-xs font-medium text-emerald-400">
                 ท่าปัจจุบัน: {ex.tiers[ex.current_tier_index] ?? ex.name_en}
               </p>
             </div>
 
-            <div class="shrink-0 rounded-xl bg-zinc-800/80 px-2.5 py-1.5 text-right">
+            <div class="gb-inset shrink-0 px-3 py-2 text-right">
               <div class="text-[11px] text-zinc-400">เป้าหมาย</div>
-              <div class="text-sm font-bold text-white">
+              <div class="text-sm font-extrabold tabular-nums text-white">
                 {ex.target_sets} × {ex.target_min === ex.target_max
                   ? ex.target_min
                   : `${ex.target_min}-${ex.target_max}`} {unitLabel}
@@ -617,18 +644,18 @@
           </div>
 
           {#if ex.notes}
-            <p class="mt-2 text-xs text-zinc-400">{ex.notes}</p>
+            <p class="mt-2 text-xs leading-relaxed text-zinc-400">{ex.notes}</p>
           {/if}
 
           {#if prev}
-            <div class="mt-2.5 flex items-center justify-between rounded-xl bg-zinc-950/60 px-3 py-2 text-xs">
+            <div class="gb-inset mt-2.5 flex items-center justify-between gap-2 px-3 py-2 text-xs">
               <span class="text-zinc-400">
                 รอบที่แล้ว ({prev.workout_date}):
-                <strong class="text-zinc-200">
+                <strong class="tabular-nums text-zinc-200">
                   {prev.sets_data.map((s) => s.value).join(' / ')} {ex.metric_type === 'hold_seconds' ? 'วิ' : 'ครั้ง'}
                 </strong>
               </span>
-              <span class="rounded-md bg-zinc-800 px-2 py-0.5 text-[11px] text-zinc-300">
+              <span class="rounded-md bg-white/[0.06] px-2 py-0.5 text-[11px] text-zinc-300">
                 {prev.fatigue === 'easy' ? 'ชิล' : prev.fatigue === 'good' ? 'กำลังดี' : 'หมดแรง'}
               </span>
             </div>
@@ -637,22 +664,28 @@
           {#if suggestion}
             <div class="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-200">
               <div class="flex items-start gap-2">
-                <Sparkles class="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                <Sparkles class="mt-0.5 h-4 w-4 shrink-0 text-amber-400" aria-hidden="true" />
                 <span>{suggestion.message}</span>
               </div>
               {#if suggestion.canUpgradeTier}
                 <button
                   type="button"
-                  onclick={() => upgradeExerciseTier(ex.id)}
-                  class="shrink-0 rounded-lg bg-amber-400 px-2.5 py-1.5 text-xs font-bold text-zinc-950 active:scale-95"
+                  onclick={() => {
+                    upgradeExerciseTier(ex.id);
+                    showToast(`อัปเกรด Tier ท่า ${ex.name_en} แล้ว!`, 'success');
+                  }}
+                  class="min-h-[36px] shrink-0 rounded-xl bg-amber-400 px-3 py-1.5 text-xs font-extrabold text-zinc-950 active:scale-95"
                 >
                   อัป Tier
                 </button>
               {:else if suggestion.canIncreaseReps}
                 <button
                   type="button"
-                  onclick={() => bumpExerciseTargetMax(ex.id, ex.metric_type === 'hold_seconds' ? 10 : 2)}
-                  class="shrink-0 rounded-lg bg-amber-400 px-2.5 py-1.5 text-xs font-bold text-zinc-950 active:scale-95"
+                  onclick={() => {
+                    bumpExerciseTargetMax(ex.id, ex.metric_type === 'hold_seconds' ? 10 : 2);
+                    showToast(`เพิ่มเป้าท่า ${ex.name_en} แล้ว!`, 'success');
+                  }}
+                  class="min-h-[36px] shrink-0 rounded-xl bg-amber-400 px-3 py-1.5 text-xs font-extrabold text-zinc-950 active:scale-95"
                 >
                   เพิ่มเป้า
                 </button>
@@ -665,26 +698,26 @@
             {#each sets as setItem, idx (setItem.set_number)}
               {@const isHoldingThis = holdExerciseId === ex.id && holdSetIndex === idx}
               <div
-                class="flex items-center justify-between gap-2 rounded-xl border px-3 py-2 {setItem.completed
-                  ? 'border-emerald-500/40 bg-emerald-500/10'
-                  : 'border-zinc-800 bg-zinc-950/60'}"
+                class="flex min-h-[56px] items-center justify-between gap-2 rounded-xl border px-3 py-2 transition {setItem.completed
+                  ? 'border-emerald-500/45 bg-emerald-500/10'
+                  : 'border-white/[0.06] bg-[#0b0c0e]'}"
               >
-                <span class="w-12 text-xs font-bold text-zinc-400">
+                <span class="w-12 text-xs font-bold tabular-nums text-zinc-400">
                   เซต {setItem.set_number}
                 </span>
 
-                <div class="flex items-center gap-1.5">
+                <div class="flex items-center gap-2">
                   <button
                     type="button"
                     onclick={() => updateSetValue(ex, idx, -1)}
-                    class="flex h-10 w-10 items-center justify-center rounded-xl bg-zinc-800 text-zinc-200 active:scale-90"
-                    aria-label="ลดจำนวน"
+                    class="flex h-11 w-11 items-center justify-center rounded-xl bg-[#1c1e24] text-zinc-200 active:scale-90"
+                    aria-label={`ลดจำนวนเซต ${setItem.set_number}`}
                   >
-                    <Minus class="h-4 w-4" />
+                    <Minus class="h-4 w-4" aria-hidden="true" />
                   </button>
 
                   <div class="min-w-[68px] text-center">
-                    <span class="text-lg font-extrabold text-white">
+                    <span class="text-lg font-black tabular-nums text-white">
                       {isHoldingThis ? holdSecondsLeft : setItem.value}
                     </span>
                     <span class="ml-0.5 text-[11px] text-zinc-400">
@@ -695,10 +728,10 @@
                   <button
                     type="button"
                     onclick={() => updateSetValue(ex, idx, 1)}
-                    class="flex h-10 w-10 items-center justify-center rounded-xl bg-zinc-800 text-zinc-200 active:scale-90"
-                    aria-label="เพิ่มจำนวน"
+                    class="flex h-11 w-11 items-center justify-center rounded-xl bg-[#1c1e24] text-zinc-200 active:scale-90"
+                    aria-label={`เพิ่มจำนวนเซต ${setItem.set_number}`}
                   >
-                    <Plus class="h-4 w-4" />
+                    <Plus class="h-4 w-4" aria-hidden="true" />
                   </button>
                 </div>
 
@@ -708,24 +741,25 @@
                       type="button"
                       onclick={() =>
                         isHoldingThis ? stopHoldTimer() : startHoldTimer(ex, idx, setItem.value)}
-                      class="flex h-10 items-center gap-1 rounded-xl px-3 text-xs font-bold active:scale-95 {isHoldingThis
-                        ? 'bg-amber-500 text-zinc-950'
-                        : 'bg-zinc-800 text-cyan-300'}"
+                      class="flex h-11 items-center gap-1 rounded-xl px-3 text-xs font-bold active:scale-95 {isHoldingThis
+                        ? 'bg-amber-400 text-zinc-950'
+                        : 'bg-[#1c1e24] text-cyan-300'}"
                     >
-                      <Timer class="h-4 w-4" />
-                      {isHoldingThis ? 'หยุด' : 'จับ'}
+                      <Timer class="h-4 w-4" aria-hidden="true" />
+                      <span>{isHoldingThis ? 'หยุด' : 'จับ'}</span>
                     </button>
                   {/if}
 
                   <button
                     type="button"
                     onclick={() => markSetDone(ex, idx)}
+                    aria-pressed={setItem.completed}
                     class="flex h-11 w-14 items-center justify-center rounded-xl font-bold transition active:scale-90 {setItem.completed
                       ? 'bg-emerald-500 text-zinc-950 shadow-md shadow-emerald-500/20'
-                      : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'}"
-                    aria-label="ติ๊กจบเซต"
+                      : 'bg-[#1c1e24] text-zinc-300 hover:bg-[#252830]'}"
+                    aria-label={`ติ๊กจบเซต ${setItem.set_number}`}
                   >
-                    <Check class="h-5 w-5 stroke-[2.75]" />
+                    <Check class="h-5 w-5 stroke-[2.75]" aria-hidden="true" />
                   </button>
                 </div>
               </div>
@@ -733,7 +767,7 @@
           </div>
 
           <!-- Post-Exercise Fatigue Rating -->
-          <div class="mt-3 flex items-center justify-between gap-2 border-t border-zinc-800/80 pt-3">
+          <div class="mt-3 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-3">
             <span class="text-xs font-medium text-zinc-400">ความล้าท่านี้:</span>
             <div class="grid grid-cols-3 gap-1.5">
               {#each [
@@ -744,10 +778,10 @@
                 <button
                   type="button"
                   onclick={() => setFatigueRating(ex, opt.key as FatigueRating)}
-                  class="rounded-xl px-3 py-1.5 text-xs font-bold transition active:scale-95 {fatigue ===
+                  class="min-h-[36px] rounded-xl px-3 py-1.5 text-xs font-bold transition active:scale-95 {fatigue ===
                   opt.key
                     ? opt.cls
-                    : 'bg-zinc-800 text-zinc-400'}"
+                    : 'bg-[#1c1e24] text-zinc-400 hover:text-zinc-200'}"
                 >
                   {opt.label}
                 </button>
@@ -762,48 +796,56 @@
 
 <!-- Floating Rest Timer Bar -->
 {#if restRunning}
-  <div class="fixed inset-x-0 bottom-20 z-40 mx-auto max-w-md px-3">
-    <div class="flex items-center justify-between gap-3 rounded-2xl border border-emerald-500/40 bg-zinc-900/95 p-3 shadow-2xl backdrop-blur">
-      <div class="flex items-center gap-2.5">
-        <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-400">
-          <Clock class="h-5 w-5" />
+  <div class="fixed inset-x-0 bottom-[calc(5.1rem+env(safe-area-inset-bottom))] z-40 mx-auto max-w-md px-3.5">
+    <div class="overflow-hidden rounded-2xl border border-emerald-500/40 bg-[#121316]/95 shadow-2xl backdrop-blur-md">
+      <div class="flex items-center justify-between gap-2 p-3">
+        <div class="flex items-center gap-2.5">
+          <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-400">
+            <Clock class="h-5 w-5" aria-hidden="true" />
+          </div>
+          <div>
+            <div class="text-[11px] font-medium text-zinc-400">พักระหว่างเซต ({restTargetSeconds} วิ)</div>
+            <div class="text-2xl font-black tabular-nums text-white">{formatMMSS(restSecondsLeft)}</div>
+          </div>
         </div>
-        <div>
-          <div class="text-[11px] font-medium text-zinc-400">พักระหว่างเซต ({restTargetSeconds} วิ)</div>
-          <div class="text-2xl font-black tabular-nums text-white">{formatMMSS(restSecondsLeft)}</div>
+
+        <div class="flex items-center gap-1.5">
+          <button
+            type="button"
+            onclick={() => adjustRest(-15)}
+            class="min-h-[40px] rounded-xl bg-[#1c1e24] px-2.5 text-xs font-bold text-zinc-200 active:scale-95"
+          >
+            -15s
+          </button>
+          <button
+            type="button"
+            onclick={() => adjustRest(15)}
+            class="min-h-[40px] rounded-xl bg-[#1c1e24] px-2.5 text-xs font-bold text-zinc-200 active:scale-95"
+          >
+            +15s
+          </button>
+          <button
+            type="button"
+            onclick={() => startRestTimer(restTargetSeconds === 90 ? 120 : 90)}
+            class="flex h-10 w-10 items-center justify-center rounded-xl bg-[#1c1e24] text-emerald-300 active:scale-95"
+            aria-label="สลับเวลาพัก 90 หรือ 120 วินาที"
+          >
+            <RotateCcw class="h-4 w-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onclick={() => stopRestTimer(false)}
+            class="min-h-[40px] rounded-xl bg-rose-500/20 px-3 text-xs font-bold text-rose-200 active:scale-95"
+          >
+            ข้าม
+          </button>
         </div>
       </div>
-
-      <div class="flex items-center gap-1.5">
-        <button
-          type="button"
-          onclick={() => adjustRest(-15)}
-          class="rounded-xl bg-zinc-800 px-2.5 py-2 text-xs font-bold text-zinc-300 active:scale-95"
-        >
-          -15s
-        </button>
-        <button
-          type="button"
-          onclick={() => adjustRest(15)}
-          class="rounded-xl bg-zinc-800 px-2.5 py-2 text-xs font-bold text-zinc-300 active:scale-95"
-        >
-          +15s
-        </button>
-        <button
-          type="button"
-          onclick={() => startRestTimer(restTargetSeconds === 90 ? 120 : 90)}
-          class="rounded-xl bg-zinc-800 px-2.5 py-2 text-xs font-bold text-emerald-300 active:scale-95"
-          title="สลับ 1.5 / 2 นาที"
-        >
-          <RotateCcw class="h-4 w-4" />
-        </button>
-        <button
-          type="button"
-          onclick={() => stopRestTimer(false)}
-          class="rounded-xl bg-rose-500/20 px-3 py-2 text-xs font-bold text-rose-300 active:scale-95"
-        >
-          ข้าม
-        </button>
+      <div class="h-1 bg-zinc-800">
+        <div
+          class="h-full bg-emerald-400 transition-all duration-300"
+          style={`width: ${restProgressPct}%`}
+        ></div>
       </div>
     </div>
   </div>
@@ -816,6 +858,7 @@
     draftSets = {};
     draftFatigue = {};
     activeSplit = firstSplitKey ?? programSplits[0]?.key ?? 'rest';
+    showToast('นำตารางใหม่จาก AI เข้าแอปแล้ว!', 'success');
   }}
 />
 

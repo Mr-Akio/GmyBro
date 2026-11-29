@@ -141,13 +141,18 @@
 </script>
 
 {#if open}
-  <div class="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-2 backdrop-blur-sm sm:items-center">
-    <div class="flex max-h-[90dvh] w-full max-w-md flex-col rounded-2xl border border-zinc-800 bg-zinc-900 shadow-2xl">
+  <div
+    role="dialog"
+    aria-modal="true"
+    aria-label="AI Coach ออกแบบโปรแกรม"
+    class="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-2 backdrop-blur-sm sm:items-center"
+  >
+    <div class="gb-card flex max-h-[90dvh] w-full max-w-md flex-col shadow-2xl">
       <!-- Header -->
-      <div class="flex items-center justify-between border-b border-zinc-800 p-4">
-        <div class="flex items-center gap-2">
-          <div class="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-400">
-            <Sparkles class="h-4 w-4" />
+      <div class="flex items-center justify-between border-b border-white/[0.08] p-4">
+        <div class="flex items-center gap-2.5">
+          <div class="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-400">
+            <Sparkles class="h-4 w-4" aria-hidden="true" />
           </div>
           <div>
             <h2 class="text-sm font-bold text-white">AI Coach ออกแบบโปรแกรมให้คุณ</h2>
@@ -157,9 +162,10 @@
         <button
           type="button"
           onclick={onclose}
-          class="rounded-xl bg-zinc-800 p-1.5 text-zinc-400 hover:text-white"
+          aria-label="ปิดหน้าต่าง AI จัดตาราง"
+          class="flex h-10 w-10 items-center justify-center rounded-xl bg-[#1c1e24] text-zinc-300 hover:text-white"
         >
-          <X class="h-5 w-5" />
+          <X class="h-5 w-5" aria-hidden="true" />
         </button>
       </div>
 

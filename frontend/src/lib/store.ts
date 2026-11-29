@@ -53,7 +53,32 @@ export const syncStatus = writable<{
   message: string;
 }>({ state: 'idle', message: '' });
 
+export interface ToastNotice {
+  id: number;
+  message: string;
+  tone: 'success' | 'info' | 'warning' | 'error';
+}
+
+export const toastNotice = writable<ToastNotice | null>(null);
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
+let toastSeq = 0;
+
+export function showToast(
+  message: string,
+  tone: ToastNotice['tone'] = 'success',
+  durationMs: number = 2600
+): void {
+  toastSeq += 1;
+  const id = toastSeq;
+  toastNotice.set({ id, message, tone });
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toastNotice.update((curr) => (curr?.id === id ? null : curr));
+  }, durationMs);
+}
+
 let syncTimer: ReturnType<typeof setTimeout> | null = null;
+let mutationSeq = 0;
 
 function persist(next: GmyBroState, scheduleRemoteSync: boolean = true): void {
   if (typeof localStorage !== 'undefined') {
@@ -78,6 +103,9 @@ function persist(next: GmyBroState, scheduleRemoteSync: boolean = true): void {
 }
 
 function mutate(updater: (draft: GmyBroState) => GmyBroState, syncRemote: boolean = true): void {
+  if (syncRemote) {
+    mutationSeq += 1;
+  }
   appState.update((curr) => {
     const next = updater(curr);
     if (syncRemote) {
@@ -97,6 +125,7 @@ export async function runSync(silent: boolean = false): Promise<boolean> {
     return false;
   }
 
+  const seqAtStart = mutationSeq;
   syncStatus.set({
     state: 'syncing',
     message: 'กำลังซิงก์ (ถ้ารอ Render ตื่นอาจใช้เวลา 30-50 วิ)...'
@@ -105,6 +134,26 @@ export async function runSync(silent: boolean = false): Promise<boolean> {
   try {
     const remote = await syncWithServer(snapshot);
     const syncedAt = new Date().toISOString();
+    const mutatedDuringSync = mutationSeq !== seqAtStart;
+
+    if (mutatedDuringSync) {
+      // Keep newer local edits made while the sync request was in flight, then re-sync
+      appState.update((curr) => {
+        const next: GmyBroState = {
+          ...curr,
+          sync: {
+            ...curr.sync,
+            lastSyncedAt: syncedAt,
+            pendingSync: true
+          }
+        };
+        persist(next, true);
+        return next;
+      });
+      syncStatus.set({ state: 'idle', message: 'กำลังอัปเดตข้อมูลล่าสุด...' });
+      return true;
+    }
+
     appState.update((curr) => {
       const next: GmyBroState = {
         settings: remote.settings,

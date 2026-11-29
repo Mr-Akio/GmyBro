@@ -39,7 +39,7 @@
       case 4:
         return 'bg-emerald-400 border-emerald-300 shadow-[0_0_8px_rgba(52,211,153,0.45)]';
       default:
-        return 'bg-zinc-900 border-zinc-800';
+        return 'bg-[#0b0c0e] border-white/[0.08]';
     }
   };
 
@@ -54,10 +54,10 @@
 
   const chartModel = $derived.by(() => {
     const width = 320;
-    const height = 150;
+    const height = 156;
     const padL = 32;
     const padR = 14;
-    const padT = 16;
+    const padT = 18;
     const padB = 24;
 
     const allVals = [...weights.map((w) => w.weight_kg), startW, targetMax];
@@ -77,10 +77,27 @@
     });
 
     const polyline = pts.map((p) => `${p.x},${p.y}`).join(' ');
+    const areaPath =
+      pts.length > 1
+        ? `M ${pts[0].x},${height - padB} L ${pts.map((p) => `${p.x},${p.y}`).join(' L ')} L ${pts[pts.length - 1].x},${height - padB} Z`
+        : '';
     const targetYMin = yFor(targetMin);
     const targetYMax = yFor(targetMax);
 
-    return { width, height, padL, padR, minVal, maxVal, yFor, pts, polyline, targetYMin, targetYMax };
+    return {
+      width,
+      height,
+      padL,
+      padR,
+      minVal,
+      maxVal,
+      yFor,
+      pts,
+      polyline,
+      areaPath,
+      targetYMin,
+      targetYMax
+    };
   });
 
   // Recent sessions grouped by date + split
@@ -108,99 +125,102 @@
 <div class="space-y-4 pb-28">
   <!-- Summary KPI Row -->
   <div class="grid grid-cols-3 gap-2.5">
-    <div class="rounded-2xl border border-zinc-800 bg-zinc-900 p-3">
-      <div class="flex items-center gap-1.5 text-[11px] text-zinc-400">
-        <Flame class="h-3.5 w-3.5 text-emerald-400" />
-        สตรีคต่อเนื่อง
+    <div class="gb-card p-3">
+      <div class="flex items-center gap-1.5 text-[11px] font-medium text-zinc-400">
+        <Flame class="h-3.5 w-3.5 text-orange-400" aria-hidden="true" />
+        <span>สตรีคต่อเนื่อง</span>
       </div>
-      <div class="mt-1 text-2xl font-black text-white">{heatmap.streak} <span class="text-xs font-normal text-zinc-400">วัน</span></div>
+      <div class="mt-1 text-2xl font-black tabular-nums text-white">
+        {heatmap.streak} <span class="text-xs font-normal text-zinc-400">วัน</span>
+      </div>
     </div>
 
-    <div class="rounded-2xl border border-zinc-800 bg-zinc-900 p-3">
-      <div class="flex items-center gap-1.5 text-[11px] text-zinc-400">
-        <Trophy class="h-3.5 w-3.5 text-amber-400" />
-        เล่นไปแล้ว
+    <div class="gb-card p-3">
+      <div class="flex items-center gap-1.5 text-[11px] font-medium text-zinc-400">
+        <Trophy class="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
+        <span>เล่นไปแล้ว</span>
       </div>
-      <div class="mt-1 text-2xl font-black text-white">{heatmap.totalWorkouts} <span class="text-xs font-normal text-zinc-400">ครั้ง</span></div>
+      <div class="mt-1 text-2xl font-black tabular-nums text-white">
+        {heatmap.totalWorkouts} <span class="text-xs font-normal text-zinc-400">ครั้ง</span>
+      </div>
     </div>
 
-    <div class="rounded-2xl border border-zinc-800 bg-zinc-900 p-3">
-      <div class="flex items-center gap-1.5 text-[11px] text-zinc-400">
-        <TrendingUp class="h-3.5 w-3.5 text-cyan-400" />
-        น้ำหนักเพิ่ม
+    <div class="gb-card p-3">
+      <div class="flex items-center gap-1.5 text-[11px] font-medium text-zinc-400">
+        <TrendingUp class="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
+        <span>น้ำหนักเพิ่ม</span>
       </div>
-      <div class="mt-1 text-2xl font-black {gainedW >= 0 ? 'text-cyan-300' : 'text-rose-400'}">
+      <div class="mt-1 text-2xl font-black tabular-nums {gainedW >= 0 ? 'text-cyan-300' : 'text-rose-400'}">
         {gainedW >= 0 ? '+' : ''}{gainedW} <span class="text-xs font-normal text-zinc-400">กก.</span>
       </div>
     </div>
   </div>
 
   <!-- Duolingo-Style Bulk Journey Node Path -->
-  <section class="rounded-2xl border border-zinc-800 bg-zinc-900 p-4">
-    <div class="flex items-center justify-between">
+  <section class="gb-card p-4">
+    <div class="flex items-center justify-between gap-2">
       <div>
         <h2 class="text-base font-bold text-white">เส้นทางปั้นหุ่น (Bulk Path)</h2>
-        <p class="text-xs text-zinc-400">
+        <p class="text-xs tabular-nums text-zinc-400">
           Lv.{game.level} {game.rankTitle} · {game.totalXp} XP
         </p>
       </div>
-      <span class="rounded-xl bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-300">
+      <span class="rounded-xl border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-1 text-xs font-bold tabular-nums text-emerald-300">
         {game.pathNodes.filter((n) => n.status === 'done').length}/{game.pathNodes.length} ด่าน
       </span>
     </div>
 
-    <div class="mt-4 flex flex-col items-center space-y-3">
+    <div class="relative mt-5 flex flex-col items-center space-y-4">
+      <div class="pointer-events-none absolute top-6 bottom-6 left-1/2 w-0.5 -translate-x-1/2 bg-white/[0.08]" aria-hidden="true"></div>
       {#each game.pathNodes as node, idx (node.id)}
         {@const offsetClass =
           idx % 4 === 1
-            ? 'translate-x-8'
+            ? 'translate-x-6'
             : idx % 4 === 3
-              ? '-translate-x-8'
+              ? '-translate-x-6'
               : ''}
-        <div class="flex w-full items-center justify-center">
-          <div class="flex items-center gap-3 transition-transform {offsetClass}">
-            <div class="relative flex flex-col items-center">
-              <div
-                class="flex h-14 w-14 items-center justify-center rounded-full border-4 shadow-lg transition {node.status ===
-                'done'
-                  ? 'border-emerald-300 bg-emerald-500 text-zinc-950'
-                  : node.status === 'current'
-                    ? 'animate-pulse border-amber-300 bg-amber-400 text-zinc-950 shadow-amber-400/25'
-                    : 'border-zinc-700 bg-zinc-800 text-zinc-500'}"
-              >
-                {#if node.status === 'done'}
-                  <Check class="h-6 w-6 stroke-[3]" />
-                {:else if node.status === 'locked'}
-                  <Lock class="h-5 w-5" />
-                {:else if node.icon === 'flame'}
-                  <Flame class="h-6 w-6" />
-                {:else if node.icon === 'scale'}
-                  <Scale class="h-6 w-6" />
-                {:else if node.icon === 'utensils'}
-                  <Utensils class="h-6 w-6" />
-                {:else if node.icon === 'trophy'}
-                  <Trophy class="h-6 w-6" />
-                {:else}
-                  <Dumbbell class="h-6 w-6" />
-                {/if}
-              </div>
+        <div class="relative z-10 flex w-full items-center justify-center">
+          <div class="flex items-center gap-3 rounded-2xl px-2 py-1 transition-transform {offsetClass}">
+            <div
+              class="flex h-14 w-14 shrink-0 items-center justify-center rounded-full border-4 shadow-lg transition {node.status ===
+              'done'
+                ? 'border-emerald-300 bg-emerald-500 text-zinc-950'
+                : node.status === 'current'
+                  ? 'border-amber-300 bg-amber-400 text-zinc-950 shadow-amber-400/25'
+                  : 'border-zinc-700 bg-[#1c1e24] text-zinc-400'}"
+            >
+              {#if node.status === 'done'}
+                <Check class="h-6 w-6 stroke-[3]" aria-hidden="true" />
+              {:else if node.status === 'locked'}
+                <Lock class="h-5 w-5" aria-hidden="true" />
+              {:else if node.icon === 'flame'}
+                <Flame class="h-6 w-6" aria-hidden="true" />
+              {:else if node.icon === 'scale'}
+                <Scale class="h-6 w-6" aria-hidden="true" />
+              {:else if node.icon === 'utensils'}
+                <Utensils class="h-6 w-6" aria-hidden="true" />
+              {:else if node.icon === 'trophy'}
+                <Trophy class="h-6 w-6" aria-hidden="true" />
+              {:else}
+                <Dumbbell class="h-6 w-6" aria-hidden="true" />
+              {/if}
             </div>
 
-            <div class="max-w-[165px] text-left">
+            <div class="w-[156px] rounded-xl bg-[#0b0c0e]/90 px-2.5 py-1.5 text-left border border-white/[0.06]">
               <div
                 class="text-xs font-bold {node.status === 'locked'
-                  ? 'text-zinc-500'
+                  ? 'text-zinc-400'
                   : node.status === 'current'
                     ? 'text-amber-300'
                     : 'text-emerald-300'}"
               >
                 {node.title}
               </div>
-              <div class="text-[10px] text-zinc-400">{node.subtitle}</div>
+              <div class="text-[11px] text-zinc-400">{node.subtitle}</div>
             </div>
 
             {#if node.status === 'current'}
-              <BroMascot mood={game.mascotMood} size={42} />
+              <BroMascot mood={game.mascotMood} size={40} />
             {/if}
           </div>
         </div>
@@ -209,13 +229,13 @@
   </section>
 
   <!-- GitHub-style Workout + Bulk Heatmap -->
-  <section class="rounded-2xl border border-zinc-800 bg-zinc-900 p-4">
-    <div class="flex items-center justify-between">
+  <section class="gb-card p-4">
+    <div class="flex items-center justify-between gap-2">
       <div class="flex items-center gap-2">
-        <Calendar class="h-4 w-4 text-emerald-400" />
+        <Calendar class="h-4 w-4 text-emerald-400" aria-hidden="true" />
         <h2 class="text-base font-bold text-white">ตารางวินัย 16 สัปดาห์</h2>
       </div>
-      <div class="flex items-center gap-1 text-[10px] text-zinc-400">
+      <div class="flex items-center gap-1 text-[11px] text-zinc-400">
         <span>น้อย</span>
         {#each [0, 1, 2, 3, 4] as lvl}
           <span class="h-3 w-3 rounded-[3px] border {levelColor(lvl)}"></span>
@@ -232,7 +252,7 @@
               <button
                 type="button"
                 onclick={() => (selectedDay = day)}
-                class="h-4 w-4 rounded-[4px] border transition hover:scale-110 {levelColor(day.level)}"
+                class="h-4 w-4 rounded-[4px] border transition hover:scale-110 {levelColor(day.level)} {selectedDay?.date === day.date ? 'ring-2 ring-cyan-300' : ''}"
                 title={`${day.date}: เล่น ${day.workout_count} ท่า, กิน ${day.nutrition_checked}/${day.nutrition_total}`}
                 aria-label={`${day.date} level ${day.level}`}
               ></button>
@@ -243,35 +263,35 @@
     </div>
 
     {#if selectedDay}
-      <div class="mt-3 flex items-center justify-between rounded-xl bg-zinc-950/70 px-3 py-2 text-xs">
-        <span class="font-semibold text-zinc-200">{selectedDay.date}</span>
-        <span class="text-zinc-400">
+      <div class="gb-inset mt-3 flex items-center justify-between gap-2 px-3 py-2 text-xs">
+        <span class="font-semibold tabular-nums text-zinc-100">{selectedDay.date}</span>
+        <span class="tabular-nums text-zinc-300">
           เล่น <strong class="text-emerald-400">{selectedDay.workout_count}</strong> ท่า ·
           กิน <strong class="text-emerald-400">{selectedDay.nutrition_checked}/{selectedDay.nutrition_total}</strong> ·
           เกนเนอร์ <strong class="text-cyan-300">{selectedDay.gainer_scoops}</strong> สกู๊ป
         </span>
       </div>
     {:else}
-      <p class="mt-2 text-[11px] text-zinc-500">
-        แตะที่ช่องสีเขียวเพื่อดูรายละเอียดของวันนั้น (เขียวเข้ม = เล่นครบ + กินถึง)
+      <p class="mt-2 text-xs text-zinc-400">
+        แตะช่องสีเขียวเพื่อดูรายละเอียดแต่ละวัน (เขียวเข้ม = เล่นครบ + กินถึง)
       </p>
     {/if}
   </section>
 
   <!-- Body Weight Line Chart -->
-  <section class="rounded-2xl border border-zinc-800 bg-zinc-900 p-4">
-    <div class="flex items-center justify-between">
+  <section class="gb-card p-4">
+    <div class="flex items-center justify-between gap-2">
       <div>
         <h2 class="text-base font-bold text-white">กราฟน้ำหนักสาย Bulk</h2>
-        <p class="text-xs text-zinc-400">
+        <p class="text-xs tabular-nums text-zinc-400">
           ปัจจุบัน <strong class="text-cyan-300">{currentW.toFixed(1)} กก.</strong> ·
           เป้า {targetMin}–{targetMax} กก.
         </p>
       </div>
       {#if weightPace.weeklyRateKg !== null}
-        <div class="rounded-xl bg-zinc-800 px-2.5 py-1.5 text-right text-xs">
-          <div class="text-[10px] text-zinc-400">อัตราเฉลี่ย</div>
-          <div class="font-bold {weightPace.weeklyRateKg >= 0 ? 'text-emerald-400' : 'text-rose-400'}">
+        <div class="gb-inset px-2.5 py-1.5 text-right text-xs">
+          <div class="text-[11px] text-zinc-400">อัตราเฉลี่ย</div>
+          <div class="font-bold tabular-nums {weightPace.weeklyRateKg >= 0 ? 'text-emerald-400' : 'text-rose-400'}">
             {weightPace.weeklyRateKg >= 0 ? '+' : ''}{weightPace.weeklyRateKg} กก./สัปดาห์
           </div>
         </div>
@@ -280,28 +300,35 @@
 
     <!-- Pace & ETA Summary -->
     <div
-      class="mt-3 rounded-xl border px-3 py-2 text-xs {weightPace.isStagnant
+      class="mt-3 rounded-xl border px-3 py-2.5 text-xs {weightPace.isStagnant
         ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
-        : 'border-zinc-800 bg-zinc-950/70 text-zinc-300'}"
+        : 'border-white/[0.06] bg-[#0b0c0e] text-zinc-300'}"
     >
       {#if weightPace.weeksToMinTarget !== null}
-        <div class="font-semibold text-cyan-300">
+        <div class="font-semibold tabular-nums text-cyan-300">
           คาดว่าจะถึง {targetMin} กก. ในอีก ~{weightPace.weeksToMinTarget} สัปดาห์
           {#if weightPace.weeksToMaxTarget !== null}
             (ถึง {targetMax} กก. ~{weightPace.weeksToMaxTarget} สัปดาห์)
           {/if}
         </div>
       {/if}
-      <p class="mt-0.5 text-[11px] opacity-90">{weightPace.advice}</p>
+      <p class="mt-0.5 text-xs leading-relaxed opacity-90">{weightPace.advice}</p>
     </div>
 
     {#if weights.length === 0}
-      <div class="mt-4 rounded-xl border border-dashed border-zinc-800 p-6 text-center text-xs text-zinc-400">
-        ยังไม่มีข้อมูลน้ำหนัก — ไปบันทึกครั้งแรกในแท็บ "สาย Bulk" หรือกดโหลด Demo Data ในตั้งค่าได้เลย
+      <div class="mt-4 rounded-xl border border-dashed border-white/10 p-6 text-center text-xs text-zinc-400">
+        ยังไม่มีข้อมูลน้ำหนัก — ไปบันทึกครั้งแรกในแท็บ "สาย Bulk" ได้เลย
       </div>
     {:else}
       <div class="mt-3">
         <svg viewBox={`0 0 ${chartModel.width} ${chartModel.height}`} class="w-full overflow-visible">
+          <defs>
+            <linearGradient id="weightAreaGrad" x1="0" x2="0" y1="0" y2="1">
+              <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.28" />
+              <stop offset="100%" stop-color="#22d3ee" stop-opacity="0" />
+            </linearGradient>
+          </defs>
+
           <!-- Target Zone Band -->
           <rect
             x={chartModel.padL}
@@ -326,14 +353,17 @@
           </text>
 
           <!-- Y Axis Labels -->
-          <text x="2" y={chartModel.yFor(chartModel.maxVal) + 4} fill="#71717a" font-size="9">
+          <text x="2" y={chartModel.yFor(chartModel.maxVal) + 4} fill="#a1a1aa" font-size="9">
             {chartModel.maxVal}
           </text>
-          <text x="2" y={chartModel.yFor(chartModel.minVal) + 4} fill="#71717a" font-size="9">
+          <text x="2" y={chartModel.yFor(chartModel.minVal) + 4} fill="#a1a1aa" font-size="9">
             {chartModel.minVal}
           </text>
 
-          <!-- Weight Polyline -->
+          <!-- Gradient Fill + Weight Polyline -->
+          {#if chartModel.areaPath}
+            <path d={chartModel.areaPath} fill="url(#weightAreaGrad)" />
+          {/if}
           {#if chartModel.pts.length > 1}
             <polyline
               fill="none"
@@ -347,7 +377,7 @@
 
           <!-- Points -->
           {#each chartModel.pts as pt (pt.id)}
-            <circle cx={pt.x} cy={pt.y} r="4" fill="#09090b" stroke="#22d3ee" stroke-width="2.5" />
+            <circle cx={pt.x} cy={pt.y} r="4" fill="#070709" stroke="#22d3ee" stroke-width="2.5" />
             <text x={pt.x} y={pt.y - 8} text-anchor="middle" fill="#e4e4e7" font-size="9" font-weight="bold">
               {pt.weight_kg}
             </text>
@@ -358,7 +388,7 @@
   </section>
 
   <!-- Recent Workout History -->
-  <section class="rounded-2xl border border-zinc-800 bg-zinc-900 p-4">
+  <section class="gb-card p-4">
     <h2 class="text-base font-bold text-white">ประวัติการเล่นล่าสุด</h2>
     {#if recentSessions.length === 0}
       <p class="mt-2 text-xs text-zinc-400">ยังไม่มีประวัติการเล่น เริ่มติ๊กเซตแรกในแท็บ "เล่นวันนี้" ได้เลย</p>
@@ -366,12 +396,12 @@
       <div class="mt-3 space-y-2">
         {#each recentSessions as s (`${s.date}_${s.split}`)}
           {@const meta = getSplitMeta(s.split, $appState.settings.program_splits)}
-          <div class="flex items-center justify-between rounded-xl bg-zinc-950/60 px-3 py-2.5 text-xs">
+          <div class="gb-inset flex items-center justify-between px-3 py-2.5 text-xs">
             <div>
               <span class="font-bold text-white">{meta.title}</span>
-              <span class="ml-2 text-zinc-400">{s.date}</span>
+              <span class="ml-2 tabular-nums text-zinc-400">{s.date}</span>
             </div>
-            <span class="rounded-lg bg-emerald-500/15 px-2 py-0.5 font-semibold text-emerald-300">
+            <span class="rounded-lg bg-emerald-500/15 px-2.5 py-0.5 font-semibold tabular-nums text-emerald-300">
               {s.count} ท่า
             </span>
           </div>

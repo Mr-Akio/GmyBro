@@ -9,7 +9,7 @@ use serde_json::json;
 use crate::{
     auth::AuthUser,
     error::AppError,
-    models::{NutritionChecklistItem, NutritionLogDto, NutritionLogRow},
+    models::{deserialize_rounded_i32, NutritionChecklistItem, NutritionLogDto, NutritionLogRow},
     AppState,
 };
 
@@ -63,15 +63,16 @@ pub async fn get_nutrition_day(
 pub struct UpsertNutritionRequest {
     pub log_date: NaiveDate,
     pub checked_item_ids: Vec<String>,
+    #[serde(default, deserialize_with = "deserialize_rounded_i32")]
     pub gainer_scoops: i32,
     pub protein_snacks: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_rounded_i32")]
     pub estimated_kcal: i32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_rounded_i32")]
     pub estimated_protein_g: i32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_rounded_i32")]
     pub estimated_carbs_g: i32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_rounded_i32")]
     pub estimated_fat_g: i32,
     #[serde(default)]
     pub ai_entries: Vec<crate::models::AiMealItem>,
